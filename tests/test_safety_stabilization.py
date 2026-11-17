@@ -207,3 +207,21 @@ def test_concurrent_ingest_and_reads(safety):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert not errors
+
+
+def test_stabilization_reports_progress_through_the_window(safety):
+    now = feed(safety, "wind_speed", 0, 40, 10.0)
+    (model,) = safety.stabilization(now)
+    assert (model.name, model.window_s, model.observed_s, model.remaining_s) == ("wind_speed", 60, 40.0, 20.0)
+    assert model.readings == 11 and model.last_reading_age_s == 0.0
+    assert not model.safe and "window" in model.reasons[0]
+
+    now = feed(safety, "wind_speed", 44, 64, 10.0)
+    (model,) = safety.stabilization(now)
+    assert (model.observed_s, model.remaining_s, model.safe, model.reasons) == (60.0, 0.0, True, None)
+
+
+def test_stabilization_with_no_readings(safety):
+    (model,) = safety.stabilization(T0)
+    assert (model.observed_s, model.remaining_s, model.readings) == (None, None, 0)
+    assert model.reasons == ["no readings yet"]

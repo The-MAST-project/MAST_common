@@ -124,6 +124,26 @@ class SafetyVerdictModel(BaseModel):
     reasons: list[str] | None = None
 
 
+class SensorStabilizationModel(BaseModel):
+    """Where one sensor stands in its stabilization window -- `Safety.stabilization`.
+
+    `window_s` is its `settling` (0: no window, the newest reading decides). `observed_s` is how
+    much of the window the readings held cover, counted back from the oldest one, and `remaining_s`
+    is what is left of it; both are None for a sensor with no readings or no window. `reasons` is
+    the same list `is_safe` reports for the sensor, so it also says why a full window is not safe.
+    """
+
+    name: str
+    enabled: bool
+    safe: bool
+    window_s: float
+    observed_s: float | None = None
+    remaining_s: float | None = None
+    readings: int
+    last_reading_age_s: float | None = None
+    reasons: list[str] | None = None
+
+
 def _fmt(seconds: float) -> str:
     return humanfriendly.format_timespan(round(seconds))
 
@@ -236,6 +256,26 @@ class SensorState:
             readings=[SensorReadingModel(time=_iso(t), value=v) for t, v in readings],
             reasons_for_not_safe=reasons or None,
             started_settling=started,
+        )
+
+    def stabilization(self, now: datetime.datetime) -> SensorStabilizationModel:
+        window = self.window
+        held = [r for r in self._readings if window <= datetime.timedelta(0) or r[0] >= now - window]
+        model = self.evaluate(now)
+        observed = remaining = None
+        if held and window > datetime.timedelta(0):
+            observed = min((now - held[0][0]).total_seconds(), window.total_seconds())
+            remaining = window.total_seconds() - observed
+        return SensorStabilizationModel(
+            name=self.name,
+            enabled=self.settings.enabled,
+            safe=model.safe,
+            window_s=window.total_seconds(),
+            observed_s=None if observed is None else round(observed, 1),
+            remaining_s=None if remaining is None else round(remaining, 1),
+            readings=len(held),
+            last_reading_age_s=round((now - held[-1][0]).total_seconds(), 1) if held else None,
+            reasons=model.reasons_for_not_safe,
         )
 
 
@@ -378,6 +418,25 @@ class Safety:
             models = [state.evaluate(now) for state in self.sensors.values()]
             if self.sun:
                 models.append(self.sun.evaluate(now))
+        return models
+
+    def stabilization(self, now: datetime.datetime | None = None) -> list[SensorStabilizationModel]:
+        """Every sensor's progress through its stabilization window -- for diagnosis, not for deciding."""
+        now = now or datetime.datetime.now(UTC)
+        with self._lock:
+            models = [state.stabilization(now) for state in self.sensors.values()]
+            if self.sun:
+                sun = self.sun.evaluate(now)
+                models.append(
+                    SensorStabilizationModel(
+                        name=sun.name,
+                        enabled=self.sun.settings.enabled,
+                        safe=sun.safe,
+                        window_s=0,
+                        readings=len(sun.readings),
+                        reasons=sun.reasons_for_not_safe,
+                    )
+                )
         return models
 
     def reasons(self, now: datetime.datetime | None = None) -> list[str]:
