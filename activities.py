@@ -347,6 +347,12 @@ class UnitActivities(IntFlag):
     # carrying it, and refuses state-changing requests for any other plan until an abort
     # releases it (plans/control_acquisition_design.md 6.6). Appended, per the rule above.
     ExecutingPlan = auto()
+    # One stage of a control-coordinated synchronized dance (sync_dancing_design.md, the staged
+    # API): raised before a `sync_dancing_start`/`_step`/`_end` endpoint answers and cleared when
+    # that stage completes, so control can barrier on it across the participating units. Distinct
+    # from `Dancing`, which the single-unit dance raises for the whole figure. Appended, per the
+    # rule above. Abortable (see unit `_ABORTABLE_WORK`).
+    SyncDancing = auto()
 
 
 class ImagerActivities(IntFlag):
