@@ -7,7 +7,7 @@ import math
 
 import pytest
 
-from common.dance import CENTRE_ALT, CENTRE_AZ, CIRCLE_RADIUS, DEFAULT_STYLE, STYLES, dance_path
+from common.dance import CENTRE_ALT, CENTRE_AZ, CIRCLE_RADIUS, DEFAULT_STYLE, STYLES, DanceStyle, dance_path
 
 #: The mount's observing floor; the figures stay well above it (the module docstring).
 OBSERVING_FLOOR_DEGREES = 15.0
@@ -62,7 +62,21 @@ def test_alto_is_a_circle_round_the_zenith_taken_once_round():
     assert steps == [30.0] * 12
 
 
+def test_the_macarena_circles_in_three_legs_between_two_high_points():
+    path = dance_path("macarena")
+    assert path[0] == (85.0, 180.0) and path[-1] == (85.0, 0.0)  # high, south -> high, north
+    middle = path[1:-1]
+    assert len(middle) == 6  # three legs, each an up and a down
+    assert [alt for alt, _ in middle] == [65.0, 35.0, 65.0, 35.0, 65.0, 35.0]
+    assert [az for _, az in middle] == [0.0, 60.0, 120.0, 180.0, 240.0, 300.0]  # a full circle
+
+
+def test_the_style_enum_lists_exactly_the_figures():
+    """`DanceStyle` is the one definition of the names; it must not drift from `STYLES`."""
+    assert {style.value for style in DanceStyle} == set(STYLES)
+
+
 def test_a_style_is_not_case_sensitive_and_unknown_ones_are_listed():
     assert dance_path(" Foxtrot ") == dance_path(DEFAULT_STYLE)
-    with pytest.raises(ValueError, match="alto, foxtrot, waltz"):
-        dance_path("macarena")
+    with pytest.raises(ValueError, match="alto, foxtrot, macarena, waltz"):
+        dance_path("fandango")

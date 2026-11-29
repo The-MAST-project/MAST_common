@@ -15,11 +15,23 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from enum import StrEnum
 
 #: ``(altitude_degrees, azimuth_degrees)``
 Step = tuple[float, float]
 
 DEFAULT_STYLE = "foxtrot"
+
+
+class DanceStyle(StrEnum):
+    """The dance figures by name -- the one place the style names are defined. A consumer that
+    validates a requested style at its edge (control's `dance` query parameter) uses this rather
+    than restating the names; `STYLES` maps each to its figure, and a test holds the two in step."""
+
+    foxtrot = "foxtrot"
+    waltz = "waltz"
+    alto = "alto"
+    macarena = "macarena"
 
 
 #: The centre of the circle the dances are drawn round, and its angular radius, degrees.
@@ -58,7 +70,30 @@ def _alto() -> list[Step]:
     return [(ALTO_ALT, (30.0 * k) % 360.0) for k in range(13)]
 
 
-STYLES: dict[str, Callable[[], list[Step]]] = {"foxtrot": _foxtrot, "waltz": _waltz, "alto": _alto}
+#: The macarena's two high points (near the zenith) and the up/down altitudes of each leg, degrees.
+MACARENA_HIGH_ALT = 85.0
+MACARENA_UP_ALT, MACARENA_DOWN_ALT = 65.0, 35.0
+
+
+def _macarena() -> list[Step]:
+    """High in the south, a full azimuth circle in three 120-degree legs -- each leg rising to 65
+    degrees at its start and dropping to 35 at its middle (a zig-zag round the horizon) -- then high
+    in the north. Eight steps; the low points sit 20 degrees above the mount's observing floor.
+    """
+    steps: list[Step] = [(MACARENA_HIGH_ALT, 180.0)]
+    for k in range(3):  # three legs, 120 degrees apart: up at the leg's start, down at its middle
+        steps.append((MACARENA_UP_ALT, (120.0 * k) % 360.0))
+        steps.append((MACARENA_DOWN_ALT, (120.0 * k + 60.0) % 360.0))
+    steps.append((MACARENA_HIGH_ALT, 0.0))
+    return steps
+
+
+STYLES: dict[str, Callable[[], list[Step]]] = {
+    "foxtrot": _foxtrot,
+    "waltz": _waltz,
+    "alto": _alto,
+    "macarena": _macarena,
+}
 
 
 def dance_path(style: str = DEFAULT_STYLE) -> list[Step]:
