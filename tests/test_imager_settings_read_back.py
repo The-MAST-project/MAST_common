@@ -7,6 +7,8 @@ parsed them used to create those folders under its own working directory (`contr
 
 from __future__ import annotations
 
+from pathlib import PurePath
+
 import pytest
 
 from common.models.statuses import ImagerSettings, ImagerStatus
@@ -30,7 +32,7 @@ def test_a_status_with_an_image_path_creates_nothing(cwd):
 
 def test_a_status_with_a_base_folder_creates_nothing_and_numbers_nothing(cwd):
     status = ImagerStatus(latest_settings={"seconds": 1.0, "binning": 1, "base_folder": PRODUCT})
-    assert status.latest_settings.folder == PRODUCT
+    assert PurePath(status.latest_settings.folder).as_posix() == PRODUCT  # `str(Path)`: backslashes on Windows
     assert status.latest_settings.file_name_parts == []  # no `seq=` taken
     assert list(cwd.iterdir()) == []
 
