@@ -50,6 +50,8 @@ class SensorModel(BaseModel):
     readings: list[SensorReadingModel] = []
     reasons_for_not_safe: list[str] | None = None
     started_settling: datetime.datetime | None = None
+    state: str = ""  # "safe", "not safe", "initializing", "stabilizing" or "disabled"
+    wait_s: float | None = None  # initializing / stabilizing: seconds until it can be safe, if nothing changes
 
 
 class SafetySensorModel(BaseModel):
@@ -148,6 +150,12 @@ def _fmt(seconds: float) -> str:
     return humanfriendly.format_timespan(round(seconds))
 
 
+def _in_seconds(seconds: float) -> str:
+    """`in 45 seconds`: whole seconds, rounded up so it never says 0 while there is still time to wait."""
+    n = max(1, math.ceil(seconds))
+    return f"in {n} second" if n == 1 else f"in {n} seconds"
+
+
 def _iso(when: datetime.datetime) -> str:
     return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
@@ -218,28 +226,48 @@ class SensorState:
         s = self.settings
         reasons: list[str] = []
         started: datetime.datetime | None = None
+        phase = ""  # "initializing" or "stabilizing" when that is what the sensor is waiting for
+        wait: float | None = None  # the seconds that phase has left
         window = self.window
         readings = [r for r in self._readings if window <= datetime.timedelta(0) or r[0] >= now - window]
 
         if not s.enabled:
             reasons.append("disabled")
         elif not readings:
-            reasons.append(f"no usable reading ({self.last_rejection})" if self.last_rejection else "no readings yet")
+            if self.last_rejection:
+                reasons.append(f"no usable reading ({self.last_rejection})")
+            elif window > MAX_GAP:
+                # Just started. The window counts as observed once its first reading lies no more than
+                # MAX_GAP behind its start, so a first reading arriving now needs `window - MAX_GAP`.
+                wait = (window - MAX_GAP).total_seconds()
+                reasons.append(f"initializing {_in_seconds(wait)}")
+                phase = "initializing"
+            else:
+                reasons.append("no readings yet")
         else:
             silence = now - readings[-1][0]
             if silence > MAX_GAP:
                 reasons.append(f"no reading for {_fmt(silence.total_seconds())}")
             bad = [(t, v) for t, v in readings if not self._is_ok(v)]
-            if bad:
+            init_wait = 0.0  # seconds until the window counts as observed
+            if window > datetime.timedelta(0):
+                lead = readings[0][0] - (now - window)
+                init_wait = max((lead - MAX_GAP).total_seconds(), 0.0)
+            if bad and bad[-1][0] == readings[-1][0]:
                 t, v = bad[-1]
                 extra = f" (+{len(bad) - 1} earlier)" if len(bad) > 1 else ""
                 reasons.append(f"{self._why_not(v)} at {_iso(t)}{extra}")
+            elif bad:
+                # Back inside the limits, but the window still holds an out-of-limit reading: not safe until
+                # the last of them has left it.
+                wait = max(init_wait, (bad[-1][0] + window - now).total_seconds())
+                reasons.append(f"stabilizing {_in_seconds(wait)}")
+                phase = "stabilizing"
+            elif init_wait > 0:
+                wait = init_wait
+                reasons.append(f"initializing {_in_seconds(wait)}")
+                phase = "initializing"
             if window > datetime.timedelta(0):
-                lead = readings[0][0] - (now - window)
-                if lead > MAX_GAP:
-                    reasons.append(
-                        f"only {_fmt((now - readings[0][0]).total_seconds())} of {_fmt(window.total_seconds())} window"
-                    )
                 for (t0, _), (t1, _) in zip(readings, readings[1:], strict=False):
                     if t1 - t0 > MAX_GAP:
                         reasons.append(f"gap of {_fmt((t1 - t0).total_seconds())} at {_iso(t0)}")
@@ -256,6 +284,8 @@ class SensorState:
             readings=[SensorReadingModel(time=_iso(t), value=v) for t, v in readings],
             reasons_for_not_safe=reasons or None,
             started_settling=started,
+            state="disabled" if not s.enabled else phase or ("safe" if not reasons else "not safe"),
+            wait_s=None if wait is None else round(wait, 1),
         )
 
     def stabilization(self, now: datetime.datetime) -> SensorStabilizationModel:
@@ -322,6 +352,7 @@ class SunElevationState:
             last_update=readings[-1].time if readings else None,
             readings=readings,
             reasons_for_not_safe=reasons or None,
+            state="disabled" if not s.enabled else ("safe" if not reasons else "not safe"),
         )
 
 
@@ -332,15 +363,20 @@ class Safety:
     ask as often as they like. The owner (MAST_control) feeds it from polling threads, one or
     several, every `POLL_INTERVAL` via `ingest`; one lock serialises them against the readers.
 
-    Safe means *no enabled sensor says otherwise*: with no enabled sensors at all it is safe. That is
-    a decision, not an oversight -- an observatory that has switched every check off has asked not
-    to be second-guessed -- but note it also covers a site with no `safety` document at all.
+    Safe means *no enabled sensor says otherwise*: with a `safety` document whose sensors are all
+    disabled it is safe -- a decision, not an oversight: an observatory that has switched every check
+    off has asked not to be second-guessed. But with no information to decide on it is *not* safe:
+    before the settings are loaded (`awaiting_config`), and for a site with no `safety` document.
+    `is_safe()` is exactly "`reasons()` is empty".
     """
 
-    def __init__(self, sun: SunElevationState | None = None):
+    def __init__(self, sun: SunElevationState | None = None, *, awaiting_config: bool = False):
+        """`awaiting_config`: not safe until `apply_config` has been called -- with no settings at all there
+        is not enough information to say it is safe, and an empty sensor list would otherwise read as safe."""
         self.sun = sun
         self.sensors: dict[str, SensorState] = {}
         self._lock = threading.RLock()
+        self._unconfigured: str | None = "safety settings not loaded yet" if awaiting_config else None
 
     def add_sensor(self, name: str, settings: MinMaxSettingsModel) -> SensorState:
         with self._lock:
@@ -375,6 +411,7 @@ class Safety:
         sensor takes its dawn/dusk from the document and needs `site` for the coordinates.
         """
         with self._lock:
+            self._unconfigured = None if config else "no safety configuration for this site"
             wanted = config.sensors if config else {}
             for name in [n for n in self.sensors if n not in wanted]:
                 del self.sensors[name]
@@ -420,6 +457,25 @@ class Safety:
                 models.append(self.sun.evaluate(now))
         return models
 
+    def sensor_names(self, *, enabled_only: bool) -> list[str]:
+        """The names of the configured sensors -- only the enabled ones, which are what count, or all of them.
+        The internal sun elevation is included when it is configured (and, if `enabled_only`, enabled)."""
+        with self._lock:
+            names = [name for name, state in self.sensors.items() if state.settings.enabled or not enabled_only]
+            if self.sun and (self.sun.settings.enabled or not enabled_only):
+                names.append(self.sun.name)
+        return names
+
+    def sensor(self, name: str, now: datetime.datetime | None = None) -> SensorModel | None:
+        """One sensor with its readings and verdict, or None if there is no sensor of that name."""
+        now = now or datetime.datetime.now(UTC)
+        with self._lock:
+            if name in self.sensors:
+                return self.sensors[name].evaluate(now)
+            if self.sun and name == self.sun.name:
+                return self.sun.evaluate(now)
+        return None
+
     def stabilization(self, now: datetime.datetime | None = None) -> list[SensorStabilizationModel]:
         """Every sensor's progress through its stabilization window -- for diagnosis, not for deciding."""
         now = now or datetime.datetime.now(UTC)
@@ -441,6 +497,8 @@ class Safety:
 
     def reasons(self, now: datetime.datetime | None = None) -> list[str]:
         """Why it is not safe, as `<sensor>: <reason>` lines; empty when safe."""
+        if self._unconfigured:
+            return [f"safety: {self._unconfigured}"]
         models = [m for m in self.status(now) if m.settings is None or m.settings.enabled]
         return [f"{m.name}: {r}" for m in models for r in (m.reasons_for_not_safe or [])]
 

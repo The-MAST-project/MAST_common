@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from common.config.safety import SafetyConfig
 from common.safety import (
     MAX_GAP,
     STALE_LIMIT,
@@ -41,7 +42,7 @@ def safety() -> Safety:
 
 def test_no_readings_is_not_safe(safety):
     assert not safety.is_safe(T0)
-    assert safety.reasons(T0) == ["wind_speed: no readings yet"]
+    assert safety.reasons(T0) == ["wind_speed: initializing in 45 seconds"]  # 60 s window, 15 s tolerated
 
 
 def test_no_sensors_is_safe():
@@ -52,7 +53,8 @@ def test_no_sensors_is_safe():
 def test_window_must_fill(safety):
     now = feed(safety, "wind_speed", 0, 40, 10.0)
     assert not safety.is_safe(now)
-    assert "window" in safety.reasons(now)[0]
+    assert safety.reasons(now) == ["wind_speed: initializing in 5 seconds"]
+    assert safety.sensor("wind_speed", now).state == "initializing"
     now = feed(safety, "wind_speed", 44, 64, 10.0)
     assert safety.is_safe(now)
 
@@ -62,7 +64,8 @@ def test_unsafe_reading_blocks_until_it_leaves_the_window(safety):
     safety.ingest("wind_speed", (30.0, datetime.timedelta(0)), now=T0 + 64 * S)
     now = feed(safety, "wind_speed", 68, 120, 10.0)
     assert not safety.is_safe(now)
-    assert "30 > 25" in safety.reasons(now)[0]
+    assert safety.reasons(now) == ["wind_speed: stabilizing in 4 seconds"]  # the 64 s reading leaves at 124
+    assert safety.sensor("wind_speed", now).state == "stabilizing"
     now = feed(safety, "wind_speed", 124, 130, 10.0)  # 64 s has left the 60 s window
     assert safety.is_safe(now)
 
@@ -214,7 +217,7 @@ def test_stabilization_reports_progress_through_the_window(safety):
     (model,) = safety.stabilization(now)
     assert (model.name, model.window_s, model.observed_s, model.remaining_s) == ("wind_speed", 60, 40.0, 20.0)
     assert model.readings == 11 and model.last_reading_age_s == 0.0
-    assert not model.safe and "window" in model.reasons[0]
+    assert not model.safe and model.reasons == ["initializing in 5 seconds"]
 
     now = feed(safety, "wind_speed", 44, 64, 10.0)
     (model,) = safety.stabilization(now)
@@ -224,4 +227,40 @@ def test_stabilization_reports_progress_through_the_window(safety):
 def test_stabilization_with_no_readings(safety):
     (model,) = safety.stabilization(T0)
     assert (model.observed_s, model.remaining_s, model.readings) == (None, None, 0)
-    assert model.reasons == ["no readings yet"]
+    assert model.reasons == ["initializing in 45 seconds"]
+
+
+def test_a_bad_newest_reading_is_not_stabilizing(safety):
+    feed(safety, "wind_speed", 0, 60, 10.0)
+    now = T0 + 64 * S
+    safety.ingest("wind_speed", (30.0, datetime.timedelta(0)), now=now)
+    assert safety.reasons(now)[0].startswith("wind_speed: 30 > 25")
+    assert safety.sensor("wind_speed", now).state == "not safe"
+
+
+def test_awaiting_config_is_not_safe_until_applied():
+    sf = Safety(awaiting_config=True)
+    assert not sf.is_safe(T0) and sf.reasons(T0) == ["safety: safety settings not loaded yet"]
+    sf.apply_config(SafetyConfig(site="ns", sensors={}), project="mast")
+    assert sf.is_safe(T0)
+
+
+def test_sensor_names_enabled_or_all(safety):
+    safety.add_sensor("rain_rate", settings(max=0.0, enabled=False))
+    assert safety.sensor_names(enabled_only=True) == ["wind_speed"]
+    assert safety.sensor_names(enabled_only=False) == ["wind_speed", "rain_rate"]
+
+
+def test_wait_s_is_the_number_in_the_reason(safety):
+    now = feed(safety, "wind_speed", 0, 40, 10.0)
+    assert safety.sensor("wind_speed", now).wait_s == 5.0
+    now = feed(safety, "wind_speed", 44, 64, 10.0)
+    assert safety.sensor("wind_speed", now).wait_s is None
+
+
+def test_monitored_and_sensor_lookup(safety):
+    assert safety.sensor_names(enabled_only=True) == ["wind_speed"]
+    assert safety.sensor("nope") is None
+    now = feed(safety, "wind_speed", 0, 64, 10.0)
+    model = safety.sensor("wind_speed", now)
+    assert model.state == "safe" and model.reasons_for_not_safe is None and len(model.readings) > 0

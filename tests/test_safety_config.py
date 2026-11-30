@@ -119,7 +119,9 @@ def test_apply_config_drops_removed_sensors_and_none_clears_all():
     assert safety.sun is None
     safety.apply_config(None, project="mast")
     assert safety.sensors == {}
-    assert safety.is_safe(T0)  # nothing enabled
+    assert safety.reasons(T0) == ["safety: no safety configuration for this site"]  # nothing to decide on
+    safety.apply_config(SafetyConfig(site="ns", sensors={"wind_speed": {"enabled": False}}), project="mast")
+    assert safety.is_safe(T0)  # a document that switches every check off: asked not to be second-guessed
 
 
 def test_site_sun_elevation_is_sane():
