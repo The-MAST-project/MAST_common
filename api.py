@@ -5,7 +5,7 @@ import ssl
 from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
 from threading import Lock
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import httpx
 import humanfriendly
@@ -460,7 +460,78 @@ class NotificationApi(BaseApi):
         self._initialized = True
 
 
-class SafetyApi:
+class SafetyApi(BaseApi):
+    """MAST_control's safety verdict: `<control>/safety/...`. Every method gives the endpoint's `value`, or
+    None with the reason in `errors` -- so `if not await api.is_safe()` reads a failure as not safe.
+
+    For the raw weather readings, which carry no verdict, see `RawSafetyApi`.
+    """
+
+    _instance = None
+    _initialized = False
+
+    def __new__(cls, *args, **kwargs):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __init__(self, site_name: str | None = None):
+        if self._initialized:
+            return
+
+        site = resolve_site(site_name)
+
+        service_conf = Config().get_service(service_name="control")
+        if service_conf is None:
+            logger.error("Control service configuration not found")
+            return
+        super().__init__(hostname=site.controller_host, port=service_conf.port, domain=ApiDomain.Control)
+        self.base_url += "/safety"
+        self._initialized = True
+
+    async def _value(self, method: str) -> Any:
+        response = await self.get(method)
+        if response.failed:
+            return None  # the reasons are in `errors`
+        if response.value is None:
+            self.errors = [f"SafetyApi.{method}: no value in the response"]
+        return response.value
+
+    async def is_safe(self) -> bool | None:
+        """Whether it is safe; None if control could not be asked."""
+        return await self._value("is_safe")
+
+    async def why_not_safe(self) -> list[str] | None:
+        """The reasons it is not safe, `<sensor>: <reason>` -- empty when it is safe."""
+        return await self._value("why_not_safe")
+
+    async def config(self) -> dict | None:
+        """The `safety` document `Config()` holds on the controller; `{}` when there is none."""
+        return await self._value("config")
+
+    async def enabled_sensors(self) -> list[str] | None:
+        """The names of the sensors that count (the enabled ones)."""
+        return await self._value("enabled_sensors")
+
+    async def all_sensors(self) -> list[str] | None:
+        """The names of every configured sensor, enabled or not."""
+        return await self._value("all_sensors")
+
+    async def sensor(self, name: str) -> dict | None:
+        """One sensor: `name`, `state`, `safe`, `window_s`, `wait_s`, `readings`, `why_not_safe`, ..."""
+        return await self._value(f"sensor/{name}")
+
+    async def status(self) -> dict | None:
+        """The verdict and each sensor's stabilization progress."""
+        return await self._value("status")
+
+
+class RawSafetyApi:
+    """The observatory's weather data service: raw sensor values, and no verdict.
+
+    The verdict -- `is_safe`, why not, each sensor's state -- is MAST_control's, asked through `SafetyApi`.
+    """
+
     _instance = None
     _initialized = False
 
@@ -532,7 +603,7 @@ class SafetyApi:
         as strings. The age is against this machine's clock, so it includes any skew between
         the two.
         """
-        op = f"SafetyApi.get({device=}, {sensor=})"
+        op = f"RawSafetyApi.get({device=}, {sensor=})"
         body = await self._fetch(f"device/{device}/sensor/{sensor}", op, timeout)
         if body is None:
             return None
@@ -558,7 +629,7 @@ class SafetyApi:
         """Every sensor of one station, by name -- each ``{"timestamp", "sensor_type",
         "sensor_unit", "value"}`` as the service gives it -- or None with the reason in `errors`.
         `/devices` lists the stations."""
-        op = f"SafetyApi.sensors({device=})"
+        op = f"RawSafetyApi.sensors({device=})"
         body = await self._fetch(f"device/{device}/sensors", op, timeout)
         if body is None:
             return None
@@ -593,7 +664,7 @@ def test_bogus_unit_api():
 
 
 def test_safety_wind_speed():
-    safety = SafetyApi(ipaddr="10.23.1.25", port=80, timeout=10)
+    safety = RawSafetyApi(ipaddr="10.23.1.25", port=80, timeout=10)
     result = asyncio.run(safety.get(device="davis", sensor="wind_speed"))
     if result is None:
         logger.error(f"Error accessing safety API: {safety.errors}")
@@ -603,7 +674,7 @@ def test_safety_wind_speed():
 
 
 def test_safety_sensors():
-    safety = SafetyApi(ipaddr="10.23.1.25", port=80, timeout=10)
+    safety = RawSafetyApi(ipaddr="10.23.1.25", port=80, timeout=10)
     sensors = asyncio.run(safety.sensors(device="davis"))
     if sensors is None:
         logger.error(f"Error accessing safety API: {safety.errors}")

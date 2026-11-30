@@ -7,7 +7,7 @@ from collections.abc import Callable
 import humanfriendly
 from pydantic import BaseModel
 
-from common.api import SafetyApi
+from common.api import RawSafetyApi
 from common.config.safety import SafetyConfig
 from common.config.site import Site
 from common.mast_logging import get_logger
@@ -82,7 +82,7 @@ def safety_get_sensor(
     """
     op = "safety_get_sensor"
     try:
-        safety_api = SafetyApi(ipaddr="10.23.1.25", port=80, timeout=timeout)
+        safety_api = RawSafetyApi(ipaddr="10.23.1.25", port=80, timeout=timeout)
         result = asyncio.run(safety_api.get(device=weather_station_name, sensor=sensor_name, timeout=timeout))
         if result is None:
             for error in safety_api.errors:
@@ -389,7 +389,7 @@ class Safety:
         result: tuple[float, datetime.timedelta] | None,
         now: datetime.datetime | None = None,
     ) -> bool:
-        """Feed one `SafetyApi.get` result -- `(value, age)`, or None for a failed read -- to `sensor`."""
+        """Feed one `RawSafetyApi.get` result -- `(value, age)`, or None for a failed read -- to `sensor`."""
         if result is None:
             return False
         now = now or datetime.datetime.now(UTC)

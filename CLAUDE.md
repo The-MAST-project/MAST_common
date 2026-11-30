@@ -119,7 +119,7 @@ class CanonicalResponse(BaseModel):
 Use `response.succeeded` / `response.failed` / `response.is_error`. `CanonicalResponse_Ok` is a convenience constant for `value="ok"`.
 
 ### `BaseApi` (`common/api.py`)
-Wraps `httpx` for inter-service HTTP calls. `UnitApi`, `SpecApi`, `ControllerApi`, `NotificationApi` and `SafetyApi` subclass it, each fixing its own host and base path; `ApiDomain` enumerates the addressable services. `ApiResponse` converts JSON dicts to attribute-access objects. Endpoint names are passed as string literals: `spec_api.put(method="abort")`.
+Wraps `httpx` for inter-service HTTP calls. `UnitApi`, `SpecApi`, `ControllerApi`, `NotificationApi` and `SafetyApi` (MAST_control's `/safety` verdict) subclass it, each fixing its own host and base path; `RawSafetyApi` is not a `BaseApi` -- it reads the weather data service's raw sensor values, with no verdict; `ApiDomain` enumerates the addressable services. `ApiResponse` converts JSON dicts to attribute-access objects. Endpoint names are passed as string literals: `spec_api.put(method="abort")`.
 
 ## Component Architecture (`common/interfaces/components.py`)
 
