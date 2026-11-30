@@ -13,10 +13,34 @@ from common.models.constraints import TimeWindow
 logger = get_logger(__name__)
 
 
+class EnclosureLink(BaseModel):
+    """Where to read an enclosure's state: the base URL of the HTTP API in front of its PLC, e.g.
+    ``http://10.23.1.201/plc/104``.
+
+    The API answers ``GET <api_url>/api/state`` (see `common.models.enclosure`). It is a read-only service
+    on ocs-storage, not the PLC, which is reachable only over Modbus. A building with no link has no
+    enclosure to read yet.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    api_url: str
+
+    @model_validator(mode="after")
+    def _check(self):
+        if not self.api_url.startswith(("http://", "https://")):
+            raise ValueError(f"api_url must be an http(s) URL, got {self.api_url!r}")
+        self.api_url = self.api_url.rstrip("/")
+        return self
+
+
 class Building(BaseModel):
     names: list[str]
     unit_ids: str | list[str]
     units: list[str] | None = None
+    #: A building named `north` or `south` is an enclosure; this is how its state is read. Absent for one
+    #: that is not built yet (and for any building that is not an enclosure).
+    enclosure: EnclosureLink | None = None
     model_config = ConfigDict(extra="allow")
 
     @model_validator(mode="after")
