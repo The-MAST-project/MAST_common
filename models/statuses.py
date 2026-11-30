@@ -1,9 +1,10 @@
 import datetime
+from contextvars import ContextVar
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, WrapValidator
 
 from common import asi
 from common.activities import ActivitiesVerbal
@@ -461,6 +462,24 @@ class ImagerRoi(BaseModel):
         return ret
 
 
+# Whether building an `ImagerSettings` may touch the file system (create its folder, number its file).
+# True where an exposure is being set up. False while one is merely READ back from a status: the unit's
+# status carries its last settings, with the paths of ITS disks ("D:/MAST/2026-11-29/Acquisitions/..."),
+# and a controller or a GUI that parsed them created those folders under its own working directory,
+# which is how `control/D:` and `gui/D:` came to exist -- and bumped a `seq.txt` there as well.
+# Set by `_read_back`, on `ImagerStatus.latest_settings`; read by `ImagerSettings.model_post_init`.
+_imager_settings_side_effects: ContextVar[bool] = ContextVar("imager_settings_side_effects", default=True)
+
+
+def _read_back(value: Any, handler: Any) -> Any:
+    """Validate an `ImagerSettings` that is a record of something that happened elsewhere: no side effects."""
+    token = _imager_settings_side_effects.set(False)
+    try:
+        return handler(value)
+    finally:
+        _imager_settings_side_effects.reset(token)
+
+
 class ImagerSettings(BaseModel):
     """
     Multipurpose exposure context
@@ -514,16 +533,22 @@ class ImagerSettings(BaseModel):
             if self.image_path is None and self.base_folder is None:
                 raise ValueError("ImagerSettings: either 'image_path' or 'base_folder' MUST be supplied when save=True")
 
+            # Creating the folder and numbering the file are for the machine that is going to take the
+            # exposure; a settings object read back from a status (`_read_back`) must not do either.
+            side_effects = _imager_settings_side_effects.get()
             if self.image_path is not None:
                 self.image_path = Path(self.image_path).as_posix()
                 folder = Path(self.image_path).parent
                 self.folder = str(folder.as_posix())
-                folder.mkdir(parents=True, exist_ok=True)
+                if side_effects:
+                    folder.mkdir(parents=True, exist_ok=True)
             elif self.base_folder is not None:
                 folder = Path(self.base_folder)
-                folder.mkdir(parents=True, exist_ok=True)
+                if side_effects:
+                    folder.mkdir(parents=True, exist_ok=True)
                 self.folder = str(folder)
-                self.make_file_name(dont_bump_sequence=self.dont_bump_sequence)
+                if side_effects:
+                    self.make_file_name(dont_bump_sequence=self.dont_bump_sequence)
 
     def model_dump(self, **kwargs):
         base = super().model_dump(**kwargs)
@@ -580,7 +605,8 @@ class ImagerStatus(PowerStatus, ComponentStatus):
     cooler_on: bool | None = None
     cooler_power: float | None = None
     latest_exposure: ImagerExposure | None = None
-    latest_settings: ImagerSettings | None = None
+    # A record of the last exposure's settings, read back without touching the file system (`_read_back`).
+    latest_settings: Annotated[ImagerSettings | None, WrapValidator(_read_back)] = None
     date: str | None = None
     backend: ImagerBackendStatus | None = None
 
