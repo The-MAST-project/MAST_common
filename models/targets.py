@@ -71,6 +71,17 @@ class Target(BaseModel):
             "searchable": "range",
         },
     )
+    with_guiding: bool = Field(
+        default=True,
+        description="Start guiding after the acquisition",
+        json_schema_extra={
+            "ui": {
+                "label": "With guiding",
+                "widget": "checkbox",
+                "tooltip": "Start guiding after the acquisition",
+            },
+        },
+    )
     science: ScienceModel = Field(
         default_factory=ScienceModel,
         json_schema_extra={

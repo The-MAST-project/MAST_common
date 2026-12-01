@@ -8,6 +8,13 @@ from common.spec import SpecInstruments
 
 
 class SpectrographModel(BaseModel):
+    """What the spectrograph does for a plan. The whole of it is optional: a plan that names no `instrument` is
+    an acquisition only (the units point at the target and no spectrograph exposes).
+
+    The `ui` hint `required_with` names a sibling field: the field is required once that one has a value. The
+    exposure series is required once there is an instrument to take it, which is what the validator below asks.
+    """
+
     instrument: SpecInstruments | None = Field(
         default=None,
         json_schema_extra={
@@ -15,7 +22,6 @@ class SpectrographModel(BaseModel):
                 "label": "Instrument",
                 "widget": "select",
                 "options": ["highspec", "deepspec"],
-                "required": True,
                 "summary": True,
             },
             "searchable": "exact",
@@ -51,6 +57,7 @@ class SpectrographModel(BaseModel):
                 "widget": "number",
                 "unit": "seconds",
                 "summary": True,
+                "required_with": "instrument",
                 "section": {
                     "label": "Exposure Series",
                     "tooltip": "Series of exposures to be scheduled for this target",
@@ -81,7 +88,7 @@ class SpectrographModel(BaseModel):
                 "error_message": "Positive integer",
                 "label": "Number of exposures",
                 "widget": "number",
-                "required": True,
+                "required_with": "instrument",
                 "section": {
                     "label": "Exposure Series",
                 },
