@@ -40,6 +40,29 @@ class AcquisitionConfig(BaseModel):
     rois: RoisConfig
 
 
+class ValidationConfig(BaseModel):
+    """The in-house guider's inline validation (MAST_unit `mast_guider`, design §3.3): every
+    ``interval_seconds`` it solves the loop's current frame and corrects the guide reference by ``E - g``.
+
+    The solve is synchronous and best-effort, so ``solve_cpu_seconds`` caps `solve-field` to keep a bad
+    field from stalling the loop. The gates reject an untrustworthy solve: fewer than ``min_matched_stars``
+    matched, a reference shift over ``max_shift_arcsec``, a plate scale off the reference by more than
+    ``scale_tolerance`` (fraction), or a rotation off by more than ``rotation_tolerance_degs``. A gate set
+    to ``None`` is off; ``max_residual_arcsec`` is off until the solver reports a residual. The defaults
+    are the ones spelled in `mast_guider.backend`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    interval_seconds: float = 60.0
+    solve_cpu_seconds: int = 8
+    min_matched_stars: int = 8
+    max_shift_arcsec: float | None = 10.0
+    scale_tolerance: float | None = 0.05
+    rotation_tolerance_degs: float | None = 1.0
+    max_residual_arcsec: float | None = None
+
+
 class GuidingConfig(BaseModel):
     """Configuration for guiding settings."""
 
@@ -51,6 +74,7 @@ class GuidingConfig(BaseModel):
     min_dec_correction_arcsec: float
     cadence_seconds: int
     rois: RoisConfig
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
 
 
 class GuiderConfig(BaseModel):
