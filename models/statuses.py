@@ -163,6 +163,9 @@ class PHD2GuiderStatus(BaseModel):
     app_state: str | None = None
     avg_dist: float | None = None
     sky_quality: SkyQualityStatus | None = None
+    #: the in-house guider's inter-star scatter on the latest frame (binned px); None for backends that
+    #: do not report it. The shared backend-status shape, so it lives here rather than in a mast-only model.
+    scatter_px: float | None = None
 
 
 class ActivitiesStatus(BaseModel):
