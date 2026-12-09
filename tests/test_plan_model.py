@@ -218,3 +218,16 @@ class TestExpandUnits:
 
     def test_a_plan_expands_through_it(self, ns):
         assert plan(requested_units=["ns:1,3"]).requested_unit_names([ns], ns) == ["mast01", "mast03"]
+
+
+def test_an_event_keeps_the_time_it_was_stored_with():
+    """`when` used to be a computed field: every event read "now" whenever it was loaded, so the
+    plans could not be told apart by when they were last handled."""
+    import datetime
+
+    from common.models.events import EventModel
+
+    assert EventModel(what="x", when="2026-03-28T13:52:05Z").when == "2026-03-28T13:52:05Z"
+    stored = datetime.datetime(2026, 3, 28, 13, 52, 5, tzinfo=datetime.UTC)
+    assert EventModel(what="x", when=stored).when == "2026-03-28T13:52:05+00:00"
+    assert EventModel(what="x").when >= "2026-12-01"  # a new event is stamped now
