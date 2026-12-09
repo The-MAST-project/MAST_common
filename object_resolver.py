@@ -97,8 +97,8 @@ SESAME_TIMEOUT_SECONDS = 25.0
 #: Note CDS's load is unchanged by this -- one query per enquiry either way. It is CfA that
 #: goes from near-zero traffic to one query per enquiry.
 SESAME_MIRRORS = (
-    ("cds", "https://cds.unistra.fr/cgi-bin/nph-sesame/-oI/A?"),
-    ("cfa", "http://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oI/A?"),
+    ("cds", "https://cds.unistra.fr/cgi-bin/nph-sesame/-oIF/A?"),
+    ("cfa", "http://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oIF/A?"),
 )
 
 #: A fixed object's position does not change; the cost of caching it is a stale name, not
@@ -162,6 +162,16 @@ class ResolvedObject:
     `resolver` says "sesame", which is true but coarse: Sesame is three catalogues in a
     trench coat, and SIMBAD and NED disagreeing about a name is precisely the shape of a
     misresolution. Optional, so a result built without it is still valid."""
+    magnitude: float | None = None
+    """V magnitude (R if there is no V), when the catalogue carries one. Informational: a
+    hint for filling a plan's target, never an input to anything that moves the telescope."""
+
+    object_type: str | None = None
+    """SIMBAD's object-type code (`GiP`, `dS*`), as Sesame reports it. See `describe_object_type`."""
+    spectral_type: str | None = None
+    redshift: float | None = None
+    radial_velocity: float | None = None
+    """km/s, when the catalogue gives a velocity rather than a redshift."""
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -370,12 +380,16 @@ def _is_definitive_miss(error: BaseException) -> bool:
     return isinstance(error, SesameMissError)
 
 
-# Sesame's `-oI/A` reply is a per-database transcript. Each section opens with `#=<code>`
+# Sesame's `-oIF/A` reply is a per-database transcript. Each section opens with `#=<code>`
 # when that database answered or `#!<code>` when it did not, and a section that answered
 # carries `%J <ra_degrees> <dec_degrees>` and `%I.0 <primary identifier>`. Verified against
 # the live service 2026-08-26 for a hit, a miss, a name with spaces and an NED-only object.
 _SESAME_COORDINATES = re.compile(r"^%J\s+([-+\d.]+)\s+([-+\d.]+)", re.MULTILINE)
 _SESAME_SECTION = re.compile(r"^#[=!](\w+)=(\w+)", re.MULTILINE)
+_SESAME_MAGNITUDE = re.compile(r"^%M\.([VR])\s+(-?\d+(?:\.\d+)?)", re.MULTILINE)  # needs `-oIF`, not `-oI`
+_SESAME_OBJECT_TYPE = re.compile(r"^%C\.0\s+(\S+)", re.MULTILINE)
+_SESAME_SPECTRAL = re.compile(r"^%S\s+(\S+)", re.MULTILINE)
+_SESAME_VELOCITY = re.compile(r"^%V\s+([zvc])\s+(-?\d+(?:\.\d+)?)", re.MULTILINE)
 _SESAME_IDENTIFIER = re.compile(r"^%I\.0\s+(.+?)\s*$", re.MULTILINE)
 
 
@@ -400,8 +414,17 @@ def _parse_sesame(name: str, text: str, mirror: str) -> ResolvedObject | None:
         database = section.group(2)
 
     identifier = _SESAME_IDENTIFIER.search(text[: coordinates.start()] + text[coordinates.start() :])
+    object_type = _SESAME_OBJECT_TYPE.search(text)
+    spectral = _SESAME_SPECTRAL.search(text)
+    velocity = {kind: float(value) for kind, value in _SESAME_VELOCITY.findall(text)}
+    magnitudes = {band: float(value) for band, value in _SESAME_MAGNITUDE.findall(text)}
     return ResolvedObject(
         name=name,
+        magnitude=magnitudes.get("V", magnitudes.get("R")),
+        object_type=object_type.group(1) if object_type else None,
+        spectral_type=spectral.group(1) if spectral else None,
+        redshift=velocity.get("z"),
+        radial_velocity=velocity.get("v"),
         ra_j2000_hours=float(coordinates.group(1)) / 15.0,
         dec_j2000_degs=float(coordinates.group(2)),
         resolver="sesame",
@@ -453,6 +476,60 @@ def _resolve_via_sesame(name: str, timeout: float) -> ResolvedObject:
     if misses:
         raise SesameMissError(f"sesame: no database has '{name}' ({len(misses)} mirror(s) agreed)")
     raise ObjectNameError(f"sesame: no mirror answered within {timeout:g}s")
+
+
+# SIMBAD object-type codes worth naming for an observer; anything else is shown as the code.
+_OBJECT_TYPES = {
+    "G": "galaxy",
+    "GiP": "galaxy in pair",
+    "GiG": "galaxy in group",
+    "GiC": "galaxy in cluster",
+    "AGN": "AGN",
+    "Sy1": "Seyfert 1",
+    "Sy2": "Seyfert 2",
+    "QSO": "quasar",
+    "BLL": "BL Lac",
+    "SBG": "starburst galaxy",
+    "LSB": "low-brightness galaxy",
+    "H2G": "HII galaxy",
+    "rG": "radio galaxy",
+    "*": "star",
+    "**": "double star",
+    "V*": "variable star",
+    "Pu*": "pulsating variable",
+    "dS*": "delta Scuti",
+    "RR*": "RR Lyrae",
+    "Ce*": "Cepheid",
+    "Mi*": "Mira",
+    "Em*": "emission-line star",
+    "Be*": "Be star",
+    "WD*": "white dwarf",
+    "BY*": "BY Dra",
+    "Or*": "orion variable",
+    "TT*": "T Tauri",
+    "Psr": "pulsar",
+    "SN*": "supernova",
+    "SNR": "supernova remnant",
+    "No*": "nova",
+    "HXB": "X-ray binary",
+    "PN": "planetary nebula",
+    "HII": "HII region",
+    "Cl*": "star cluster",
+    "GlC": "globular cluster",
+    "OpC": "open cluster",
+    "ClG": "galaxy cluster",
+    "Neb": "nebula",
+    "ISM": "interstellar medium",
+    "EB*": "eclipsing binary",
+    "SB*": "spectroscopic binary",
+    "Er*": "eruptive variable",
+    "Fl*": "flare star",
+}
+
+
+def describe_object_type(code: str | None) -> str | None:
+    """A readable name for a SIMBAD object-type code, or the code itself if unknown."""
+    return None if not code else _OBJECT_TYPES.get(code, code)
 
 
 def _describe(result: ResolvedObject) -> str:
