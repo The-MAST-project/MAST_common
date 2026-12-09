@@ -502,8 +502,11 @@ class Plan(BaseModel, Activities):
     def __repr__(self):
         return f"<Plan>(ulid='{self.ulid}')"
 
-    def add_event(self, event: EventModel, toml_path: str | os.PathLike | None = None):
+    def add_event(self, event: EventModel, toml_path: str | os.PathLike | None = None, **fields):
         """Append ``event`` to the plan's file: ``toml_path``, else the file it was loaded from.
+
+        ``fields`` are top-level keys set in the same write (`approved=True`), so a change
+        and the event that records it cannot be separated.
 
         A read-modify-write of the whole file: a caller with more than one writer (control's
         execution, one thread per unit) holds its own lock around it (5.2).
@@ -515,12 +518,15 @@ class Plan(BaseModel, Activities):
         with open(file) as f:
             toml_doc = tomlkit.load(f)
 
+        for key, value in fields.items():
+            toml_doc[key] = value
+
         if "events" not in toml_doc:
             toml_doc["events"] = tomlkit.aot()
 
         new_event = tomlkit.table()
         new_event.add("what", event.what)
-        new_event.add("details", event.details)
+        new_event.add("details", event.details or [])
         new_event.add("when", event.when)
         toml_doc["events"].append(new_event)  # type: ignore
 
