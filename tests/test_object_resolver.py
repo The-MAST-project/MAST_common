@@ -364,3 +364,11 @@ class TestLogging:
             resolve_object_name("M31")
 
         assert [r for r in caplog.records if r.levelname == "INFO"] == []
+
+
+def test_sesame_magnitude_prefers_v_then_r_then_none():
+    head = "# X\n#=Sca=Simbad (CfA):    1\n%J 15.0 +10.0 = 01 00 00 +10 00 00\n"
+    both = head + "%M.R 7.76 [0.03] C x\n%M.V 7.86 [0.10] D x\n%I.0 X\n"
+    assert res._parse_sesame("X", both, "cds").magnitude == 7.86
+    assert res._parse_sesame("X", head + "%M.R 7.76 [0.03] C x\n", "cds").magnitude == 7.76
+    assert res._parse_sesame("X", head + "%M.J 6.5 [0.03] C x\n", "cds").magnitude is None
