@@ -144,8 +144,9 @@ def _without_empty_tables(value):
     return value
 
 
-#: Never written to a plan file: where it was loaded from is not part of the plan.
-_NOT_IN_THE_FILE = {"full_path", "toml_file"}
+#: Never written to a plan file: where it was loaded from, and products state derived from the share,
+#: are not part of the plan definition.
+_NOT_IN_THE_FILE = {"full_path", "toml_file", "has_products", "executions"}
 
 
 def plan_to_toml(plan: Plan) -> str:
@@ -173,6 +174,24 @@ class Plan(BaseModel, Activities):
     )
     full_path: Path | None = Field(
         default=None,
+        json_schema_extra={
+            "ui": {
+                "hidden": True,
+            }
+        },
+    )
+    has_products: bool = Field(
+        default=False,
+        description="Whether this plan has a products tree on the share (derived at read time; not persisted).",
+        json_schema_extra={
+            "ui": {
+                "hidden": True,
+            }
+        },
+    )
+    executions: int = Field(
+        default=0,
+        description="How many execution folders the plan's products hold (derived at read time; not persisted).",
         json_schema_extra={
             "ui": {
                 "hidden": True,
