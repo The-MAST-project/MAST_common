@@ -88,8 +88,12 @@ class TestCalibrationFilter:
 
     def test_calibration_total_duration_counts(self, filters):
         cal = {
-            "kind": "calibration", "disperser": "Ca", "number_of_exposures": 2,
-            "exposure_duration": 30, "lamp_on": True, "filter": "ND1000",
+            "kind": "calibration",
+            "disperser": "Ca",
+            "number_of_exposures": 2,
+            "exposure_duration": 30,
+            "lamp_on": True,
+            "filter": "ND1000",
         }
         s = _hs([cal])
         assert s.total_duration == 60
