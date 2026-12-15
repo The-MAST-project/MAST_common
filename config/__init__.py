@@ -909,6 +909,11 @@ class Config:
         return [v for k, v in doc["wheels"]["ThAr"]["filters"].items() if isinstance(v, str) and k != "default"]
 
     @by_generation("specs")
+    def get_qth_filters(self, *, _snapshot: ConfigSnapshot | None = None) -> list[str]:
+        doc = self._section("specs", _snapshot)[0]
+        return [v for k, v in doc["wheels"]["qTh"]["filters"].items() if isinstance(v, str) and k != "default"]
+
+    @by_generation("specs")
     def get_specs(self, *, _snapshot: ConfigSnapshot | None = None) -> "SpecsConfig":  # type: ignore # noqa: F821
         from .specs import SpecsConfig
 
