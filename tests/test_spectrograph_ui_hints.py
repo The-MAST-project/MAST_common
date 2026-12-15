@@ -33,9 +33,11 @@ def test_a_spectrograph_model_with_nothing_in_it_is_valid():
     assert spec.instrument is None and spec.requested_exposure_duration is None
 
 
-def test_the_server_asks_for_a_duration_when_there_is_an_instrument():
-    with pytest.raises(ValidationError, match="needs a requested_exposure_duration"):
+def test_the_server_asks_for_a_series_when_there_is_an_instrument():
+    # Series-first: an instrument with no duration and no series has nothing to expose.
+    with pytest.raises(ValidationError, match="needs at least one exposure series"):
         SpectrographModel(instrument="highspec")
+    # A legacy scalar duration still works -- it migrates into a one-item science series.
     assert SpectrographModel(instrument="highspec", requested_exposure_duration=60).instrument == "highspec"
 
 

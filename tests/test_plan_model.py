@@ -84,9 +84,11 @@ class TestFieldsThatWent:
         assert name not in Target.model_fields
         assert name in SpectrographModel.model_fields
 
-    def test_an_instrument_needs_a_duration(self):
-        with pytest.raises(ValidationError, match="requested_exposure_duration"):
+    def test_an_instrument_needs_a_series(self):
+        with pytest.raises(ValidationError, match="exposure series"):
             SpectrographModel(instrument="highspec")
+        # A legacy scalar duration migrates into a one-item science series; the derived
+        # scalar count comes back out as 1.
         assert SpectrographModel(instrument="highspec", requested_exposure_duration=60).requested_number_of_exposures == 1
         assert SpectrographModel(instrument=None).requested_exposure_duration is None
 

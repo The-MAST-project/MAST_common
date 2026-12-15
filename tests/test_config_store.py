@@ -159,6 +159,7 @@ def test_a_declared_dependency_invalidates_too():
         ("get_services", ("services",)),
         ("get_unit", ("units", "sites")),
         ("get_thar_filters", ("specs",)),
+        ("get_qth_filters", ("specs",)),
     ],
 )
 def test_accessors_declare_every_collection_they_read(accessor, expected):
