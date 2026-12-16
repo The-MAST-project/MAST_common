@@ -8,7 +8,7 @@ import socket
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import tomlkit
 import ulid
@@ -158,10 +158,38 @@ def plan_to_toml(plan: Plan) -> str:
 
 
 class Plan(BaseModel, Activities):
-    target: Target
+    # Optional: a plan may be a target acquisition (with a spectrograph or not), or a
+    # spectrograph-only run with no sky target (e.g. a calibration). The `target or spec`
+    # rule is enforced in `_target_or_spec`.
+    target: Target | None = None
     model_config = ConfigDict(
         extra="allow",
         arbitrary_types_allowed=True,
+    )
+
+    name: str | None = Field(
+        default=None,
+        json_schema_extra={
+            "ui": {
+                "label": "Name",
+                "widget": "text",
+                "summary": True,
+            },
+            "searchable": True,
+        },
+    )
+    execution: Literal["scheduled", "manual"] = Field(
+        default="scheduled",
+        json_schema_extra={
+            "ui": {
+                "label": "Execution",
+                "widget": "select",
+                "options": ["scheduled", "manual"],
+                "summary": True,
+                "tooltip": "scheduled: the scheduler may run it. manual: run on demand, and never scheduled.",
+            },
+            "searchable": "exact",
+        },
     )
 
     ulid: str | None = Field(
@@ -333,12 +361,12 @@ class Plan(BaseModel, Activities):
         },
     )
     requested_units: list[str] = Field(
-        min_length=1,
+        default_factory=list,
         json_schema_extra={
             "ui": {
                 "label": "Requested",
                 "tooltip": "Unit specifiers (mast01, ns:1,3,5, ns:10-17), or <b>any</b>",
-                "required": True,
+                "required_with": "target",
                 "section": {"label": "Units"},
             }
         },
@@ -377,9 +405,26 @@ class Plan(BaseModel, Activities):
         return ANY_UNITS if v == [ANY_UNITS] else v
 
     @model_validator(mode="after")
+    def _target_or_spec(self) -> Plan:
+        """A plan is a target acquisition, a spectrograph run, or both -- never neither. Units
+        belong to acquisition: a plan with a target needs them, a target-less (spec-only) plan
+        must not name any."""
+        has_target = self.target is not None
+        has_spec = self.spec is not None and self.spec.instrument is not None
+        if not has_target and not has_spec:
+            raise ValueError("a plan must have a target (acquisition) or a spectrograph, or both")
+        if has_target and not self.requested_units:
+            raise ValueError("a plan with a target needs requested_units")
+        if not has_target and self.requested_units:
+            raise ValueError("a plan with no target cannot name requested_units")
+        return self
+
+    @model_validator(mode="after")
     def _quorum_fits_the_named_units(self) -> Plan:
         if self.quorum < 1:
             raise ValueError(f"quorum must be at least 1, got {self.quorum}")
+        if not self.requested_units:  # a spec-only plan names no units; quorum is moot
+            return self
         # Specifiers can name several units each (ns:1-5); the count is known only once
         # they are expanded, by whoever runs the plan (5.6). One entry is at least one unit.
         one_unit_each = self.requested_units != [ANY_UNITS] and all(
