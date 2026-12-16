@@ -5,7 +5,6 @@ from ulid import ULID
 
 from common.activities import Activities
 from common.mast_logging import get_logger
-from common.models.calibration import CalibrationSettings
 from common.models.plans import Plan
 from common.models.spectrographs import SpectrographModel
 
@@ -64,29 +63,14 @@ class Batch(BaseModel, Activities):
             default=1,
         )
 
-        requested_calibration = CalibrationSettings(lamp_on=False, filter=None)
-        requested_calibration.lamp_on = any(
-            plan.spec.calibration.lamp_on  # type: ignore
-            for plan in self.plans
-            if plan.spec.calibration is not None  # type: ignore
-        )
-
-        if requested_calibration.lamp_on:
-            requested_filters = [
-                plan.spec.calibration.filter  # type: ignore
-                for plan in self.plans
-                if plan.spec.calibration is not None  # type: ignore
-                and plan.spec.calibration.lamp_on  # type: ignore
-                and plan.spec.calibration.filter is not None  # type: ignore
-            ]
-            filter_densities = [int(f.replace("ND", "")) for f in requested_filters if f.startswith("ND")]
-            requested_calibration.filter = str(max(filter_densities)) if filter_densities else None
-            if requested_calibration.filter is not None:
-                requested_calibration.filter = f"ND{requested_calibration.filter}"
-
+        # Calibration is now a per-series flag, not a single companion. Merging calibration
+        # across batched plans (which filter/disperser wins) is TBD and belongs with the batch
+        # execution design, which is unimplemented (see the note below); the forecast builds a
+        # plain merged spec from the derived scalars.
         self.spec = SpectrographModel(
             instrument=self.plans[0].spec.instrument,  # type: ignore
-            calibration=requested_calibration,
+            requested_exposure_duration=self.exposure_duration,
+            requested_number_of_exposures=self.number_of_exposures,
         )
 
         # TBD: How to handle the case where different plans have different spec settings?

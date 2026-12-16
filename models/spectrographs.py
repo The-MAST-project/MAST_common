@@ -1,7 +1,5 @@
 from pydantic import BaseModel, Field, model_validator
 
-from common.models.calibration import CalibrationSettings
-from common.models.constraints import RepeatsModel
 from common.models.deepspec import DeepspecSettings
 from common.models.highspec import HighspecSettings
 from common.spec import SpecInstruments
@@ -25,14 +23,6 @@ class SpectrographModel(BaseModel):
                 "summary": True,
             },
             "searchable": "exact",
-        },
-    )
-    calibration: CalibrationSettings | None = Field(
-        default=None,
-        json_schema_extra={
-            "ui": {
-                "label": "Calibration",
-            }
         },
     )
     settings: HighspecSettings | DeepspecSettings | None = Field(
@@ -95,15 +85,6 @@ class SpectrographModel(BaseModel):
             }
         },
     )
-    repeats: RepeatsModel = Field(
-        default_factory=RepeatsModel,
-        json_schema_extra={
-            "ui": {
-                "label": "repeats",
-                "tooltip": "When and how much should the exposure series be rescheduled?",
-            }
-        },
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -112,14 +93,10 @@ class SpectrographModel(BaseModel):
         plan on the way.
 
         *Migration*: a plan with scalar duration/count and no ``settings.series`` is lifted to
-        ``settings.series = [science(disperser, N, D)]``. Old scalar plans carry no disperser
-        (it only ever lived in the unused ``settings``), so highspec migrations get
+        ``settings.series = [one plain (non-calibration) series]``. Old scalar plans carry no
+        disperser (it only ever lived in the unused ``settings``), so highspec migrations get
         ``disperser="Empty"`` -- the plan loads but is invalid at the validity layer until an
-        operator picks a real grating (deliberate; we don't guess the grating). The legacy
-        ``calibration`` companion is left untouched and is NOT folded into the series: a mixed
-        science+calibration list would violate the homogeneity rule, and real plans carry both.
-        Reconciling the companion calibration with calibration-kind series is the open item
-        (plans/calibration_orchestration.md).
+        operator picks a real grating (deliberate; we don't guess the grating).
 
         *Disambiguation*: ``disperser`` now has a default, so a deepspec ``settings`` dict can
         also validate as ``HighspecSettings``. We know the instrument here, so coerce to the
@@ -151,10 +128,10 @@ class SpectrographModel(BaseModel):
             elif settings is not None:
                 camera = getattr(settings, "camera", None)
                 disperser = getattr(settings, "disperser", None) or "Empty"
-            science = {"kind": "science", "number_of_exposures": count, "exposure_duration": duration}
+            one = {"number_of_exposures": count, "exposure_duration": duration, "calibration": False}
             if instrument == "highspec":
-                science["disperser"] = disperser
-            settings = {"camera": camera, "series": [science]}
+                one["disperser"] = disperser
+            settings = {"camera": camera, "series": [one]}
 
         cls_for = {"highspec": HighspecSettings, "deepspec": DeepspecSettings}.get(instrument)
         if cls_for is not None and isinstance(settings, dict):
@@ -181,8 +158,8 @@ class SpectrographModel(BaseModel):
         count. Series is authoritative; these are the compatibility shim for scalar consumers."""
         if self.settings is None:
             return self
-        science = [s for s in self.settings.series if s.kind == "science"]
-        basis = science or list(self.settings.series)  # calibration-only plan: derive from it
+        plain = [s for s in self.settings.series if not s.calibration]
+        basis = plain or list(self.settings.series)  # all-calibration plan: derive from it
         if basis:
             self.requested_exposure_duration = max(s.exposure_duration for s in basis)
             self.requested_number_of_exposures = sum(s.number_of_exposures for s in basis)

@@ -54,6 +54,39 @@ class TestRequestedUnits:
             plan(requested_units=["mast 01!"])
 
 
+SPEC = {"instrument": "highspec", "requested_exposure_duration": 60}
+
+
+class TestTargetOptionalAndExecution:
+    def test_spec_only_plan_needs_no_target_or_units(self):
+        p = Plan(spec=SPEC, requested_units=[])  # no target
+        assert p.target is None and p.requested_units == []
+        assert p.spec.instrument == "highspec"
+
+    def test_a_plan_with_neither_target_nor_spec_is_refused(self):
+        with pytest.raises(ValidationError, match="target .* or a spectrograph"):
+            Plan(requested_units=[])
+
+    def test_no_target_cannot_name_units(self):
+        with pytest.raises(ValidationError, match="no target cannot name requested_units"):
+            Plan(spec=SPEC, requested_units=["mast01"])
+
+    def test_a_target_still_needs_units(self):
+        with pytest.raises(ValidationError, match="target needs requested_units"):
+            Plan(target=TARGET, requested_units=[])
+
+    def test_name_and_execution_defaults_and_round_trip(self):
+        p = plan()
+        assert p.name is None and p.execution == "scheduled"
+        p2 = plan(name="M13 arc", execution="manual")
+        assert p2.name == "M13 arc" and p2.execution == "manual"
+        assert p2.model_dump(mode="json")["execution"] == "manual"
+
+    def test_execution_rejects_unknown_value(self):
+        with pytest.raises(ValidationError):
+            plan(execution="whenever")
+
+
 class TestQuorum:
     def test_zero_is_refused(self):
         with pytest.raises(ValidationError):
@@ -78,11 +111,30 @@ class TestFieldsThatWent:
         assert name not in Plan.model_fields
 
     @pytest.mark.parametrize(
-        "name", ["requested_exposure_duration", "requested_number_of_exposures", "max_exposure_duration", "repeats"]
+        "name", ["requested_exposure_duration", "requested_number_of_exposures", "max_exposure_duration"]
     )
     def test_the_exposure_series_is_the_spectrographs(self, name):
         assert name not in Target.model_fields
         assert name in SpectrographModel.model_fields
+
+    def test_repeats_is_a_scheduling_constraint_not_the_spectrographs(self):
+        from common.models.constraints import ConstraintsModel
+
+        assert "repeats" not in SpectrographModel.model_fields
+        assert "repeats" in ConstraintsModel.model_fields
+
+    def test_old_spec_repeats_is_lifted_into_constraints(self):
+        p = Plan(
+            target=TARGET,
+            requested_units="any",
+            spec={
+                "instrument": "highspec",
+                "requested_exposure_duration": 60,
+                "repeats": {"every": "Twice per night", "nights": 3},
+            },
+        )
+        assert p.constraints.repeats.every == "Twice per night" and p.constraints.repeats.nights == 3
+        assert "repeats" not in p.spec.model_dump()
 
     def test_an_instrument_needs_a_series(self):
         with pytest.raises(ValidationError, match="exposure series"):

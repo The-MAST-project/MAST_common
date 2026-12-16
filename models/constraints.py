@@ -196,3 +196,13 @@ class ConstraintsModel(BaseModel):
             },
         },
     )
+    # When/how often to reschedule the plan. A scheduling concern, so it lives here (under the
+    # TIME WINDOW section in the form), not on the spectrograph.
+    repeats: RepeatsModel = Field(
+        default_factory=RepeatsModel,
+        json_schema_extra={
+            "ui": {
+                "label": "Reschedule",
+            },
+        },
+    )
