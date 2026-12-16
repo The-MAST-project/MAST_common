@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from common.asi import ASI_294MM_SUPPORTED_BINNINGS_LITERAL
 from common.opmode import OpMode
@@ -38,6 +40,29 @@ class AcquisitionConfig(BaseModel):
     rois: RoisConfig
 
 
+class ValidationConfig(BaseModel):
+    """The in-house guider's inline validation (MAST_unit `mast_guider`, design §3.3): every
+    ``interval_seconds`` it solves the loop's current frame and corrects the guide reference by ``E - g``.
+
+    The solve is synchronous and best-effort, so ``solve_cpu_seconds`` caps `solve-field` to keep a bad
+    field from stalling the loop. The gates reject an untrustworthy solve: fewer than ``min_matched_stars``
+    matched, a reference shift over ``max_shift_arcsec``, a plate scale off the reference by more than
+    ``scale_tolerance`` (fraction), or a rotation off by more than ``rotation_tolerance_degs``. A gate set
+    to ``None`` is off; ``max_residual_arcsec`` is off until the solver reports a residual. The defaults
+    are the ones spelled in `mast_guider.backend`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    interval_seconds: float = 60.0
+    solve_cpu_seconds: int = 8
+    min_matched_stars: int = 8
+    max_shift_arcsec: float | None = 10.0
+    scale_tolerance: float | None = 0.05
+    rotation_tolerance_degs: float | None = 1.0
+    max_residual_arcsec: float | None = None
+
+
 class GuidingConfig(BaseModel):
     """Configuration for guiding settings."""
 
@@ -49,6 +74,7 @@ class GuidingConfig(BaseModel):
     min_dec_correction_arcsec: float
     cadence_seconds: int
     rois: RoisConfig
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
 
 
 class GuiderConfig(BaseModel):
@@ -56,9 +82,56 @@ class GuiderConfig(BaseModel):
     valid_methods: list[str]
 
 
+class SourceSelectionConfig(BaseModel):
+    """How the solver chooses the sources it hands to astrometry.net (MAST_unit `solvers/source_selection.py`).
+
+    `mode`: ``original`` -- solve the image as before; ``shadowed`` -- detect the fold-mirror shadow
+    and darken its band (umbra and penumbra), then solve the image; ``selective`` -- select the sources
+    and solve that list, falling back to the image solve if that fails.
+
+    Every other field is a parameter of the selection. ``None`` means the unit's own default, so the
+    defaults are spelled once, in `SelectionParams`, and a unit overrides only what it has measured.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["original", "shadowed", "selective"] = "original"
+    nsigma: float | None = None
+    npixels: int | None = None
+    box_size: int | None = None
+    seeing_fwhm_px: float | None = None
+    default_fwhm_px: float | None = None
+    max_shadow_deficit: float | None = None
+    sat_frac: float | None = None
+    full_scale: float | None = None
+    min_area: int | None = None
+    sharp_fwhm_frac: float | None = None
+    min_sep_fwhm: float | None = None
+    max_fwhm_ratio: float | None = None
+    blend_flux_ratio: float | None = None
+    neighbour_min_snr: float | None = None
+    blend_ignores_hot: bool | None = None
+    edge_margin_sigmas: float | None = None
+    edge_margin_extra_px: float | None = None
+    min_snr: float | None = None
+    relaxed_min_snr: float | None = None
+    max_centroid_shift_fwhm: float | None = None
+    n_target: int | None = None
+    n_max: int | None = None
+    coma_px: float | None = None
+    radius_growth: float | None = None
+    grid: tuple[int, int] | None = None
+    fail_below: int | None = None
+    geometric_low_coma_fraction: float | None = None
+    #: replaces the shadow-deficit test with a plain exclusion half-width around the band, pixels
+    exclusion_half_width: float | None = None
+
+
 class SolvingConfig(BaseModel):
     method: str
     valid_methods: list[str]
+    #: absent or ``mode = "original"``: the solver behaves as it always has
+    source_selection: SourceSelectionConfig | None = None
 
 
 class AutofocusConfig(BaseModel):
@@ -147,14 +220,24 @@ class UnitConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_unit_config(self):
-        # conditions = [self.guider.method == "phd2", self.imager.imager_type == "phd2"]
-
-        # if any(conditions) and not all(conditions):
-        #     raise ValueError(
-        #         f"if any of {self.imager.imager_type=} or {self.guider.method=} is 'phd2', then BOTH must be 'phd2'"
-        #     )
-        # logger = get_logger(__name__)
-        # logger.debug(f"Validated UnitConfig for unit '{self.name}', focuser: '{self.focuser}'")
+        # The in-house 'mast' guider tracks its fixed star set on the 'zwo' imager's
+        # full-frame binning-2 frames, and that imaging path (the acquirer's
+        # _mast_full_frame_binned2) exists for it -- the two are one stack, not independent
+        # choices. A config that pairs one with a different partner can never guide:
+        #   - imager 'zwo' + guider != 'mast'  -> the zwo stack with a guider that won't drive it;
+        #   - guider 'mast' + imager != 'zwo'  -> the mast guider with no zwo frames to track.
+        # Reject it here, at parse time, so a bad *live* edit on config reload is caught too,
+        # not only a bad config at startup (app.py's verify_imager_guider_coherence catches
+        # that). The literals mirror ImagerTypes.Zwo / GuiderTypes.Mast -- the enums are not
+        # imported here to keep this low-level config model free of the imaging stack.
+        imager_is_zwo = self.imager.imager_type == "zwo"
+        guider_is_mast = self.guider.method == "mast"
+        if imager_is_zwo != guider_is_mast:
+            raise ValueError(
+                f"incoherent imager/guider configuration: {self.imager.imager_type=}, "
+                f"{self.guider.method=}. The 'zwo' imager and the 'mast' guider are one "
+                "stack -- configure both together, or neither."
+            )
         return self
 
     # NOTE: a ``focus_seed_position()`` helper used to live here, preferring
