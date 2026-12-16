@@ -111,11 +111,30 @@ class TestFieldsThatWent:
         assert name not in Plan.model_fields
 
     @pytest.mark.parametrize(
-        "name", ["requested_exposure_duration", "requested_number_of_exposures", "max_exposure_duration", "repeats"]
+        "name", ["requested_exposure_duration", "requested_number_of_exposures", "max_exposure_duration"]
     )
     def test_the_exposure_series_is_the_spectrographs(self, name):
         assert name not in Target.model_fields
         assert name in SpectrographModel.model_fields
+
+    def test_repeats_is_a_scheduling_constraint_not_the_spectrographs(self):
+        from common.models.constraints import ConstraintsModel
+
+        assert "repeats" not in SpectrographModel.model_fields
+        assert "repeats" in ConstraintsModel.model_fields
+
+    def test_old_spec_repeats_is_lifted_into_constraints(self):
+        p = Plan(
+            target=TARGET,
+            requested_units="any",
+            spec={
+                "instrument": "highspec",
+                "requested_exposure_duration": 60,
+                "repeats": {"every": "Twice per night", "nights": 3},
+            },
+        )
+        assert p.constraints.repeats.every == "Twice per night" and p.constraints.repeats.nights == 3
+        assert "repeats" not in p.spec.model_dump()
 
     def test_an_instrument_needs_a_series(self):
         with pytest.raises(ValidationError, match="exposure series"):

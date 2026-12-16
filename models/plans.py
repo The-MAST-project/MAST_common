@@ -344,7 +344,7 @@ class Plan(BaseModel, Activities):
         default=None,
         json_schema_extra={
             "ui": {
-                "label": "Constraints",
+                "label": "Scheduling constraints",
             }
         },
     )
@@ -383,6 +383,26 @@ class Plan(BaseModel, Activities):
             }
         },
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lift_spec_repeats(cls, data):
+        """`repeats` moved from the spectrograph to the scheduling constraints. Lift an old
+        plan's `[spec.repeats]` into `[constraints.repeats]` so its cadence is not lost."""
+        if not isinstance(data, dict):
+            return data
+        spec = data.get("spec")
+        if not (isinstance(spec, dict) and "repeats" in spec):
+            return data
+        data = dict(data)
+        spec = dict(spec)
+        repeats = spec.pop("repeats")
+        data["spec"] = spec
+        constraints = data.get("constraints")
+        constraints = dict(constraints) if isinstance(constraints, dict) else {}
+        constraints.setdefault("repeats", repeats)
+        data["constraints"] = constraints
+        return data
 
     @field_validator("requested_units", mode="before")
     @classmethod

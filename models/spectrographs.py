@@ -1,6 +1,5 @@
 from pydantic import BaseModel, Field, model_validator
 
-from common.models.constraints import RepeatsModel
 from common.models.deepspec import DeepspecSettings
 from common.models.highspec import HighspecSettings
 from common.spec import SpecInstruments
@@ -83,15 +82,6 @@ class SpectrographModel(BaseModel):
                 "section": {
                     "label": "Exposure Series",
                 },
-            }
-        },
-    )
-    repeats: RepeatsModel = Field(
-        default_factory=RepeatsModel,
-        json_schema_extra={
-            "ui": {
-                "label": "repeats",
-                "tooltip": "When and how much should the exposure series be rescheduled?",
             }
         },
     )
