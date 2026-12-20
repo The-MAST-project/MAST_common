@@ -37,7 +37,13 @@ class ConfigSource(Protocol):
 
     def watch(self, collections: Iterable[str], *, max_await_time_ms: int) -> AbstractContextManager: ...
 
-    def write_unit_delta(self, unit_name: str, delta: dict[str, Any]) -> None: ...
+    def write_unit_changes(self, unit_name: str, set_paths: dict[str, Any], unset_paths: list[str]) -> None:
+        """Change only the named places in the unit's document: `$set` each path, `$unset` each other.
+
+        Paths are dotted (`focuser.known_as_good_position`). Nothing else in the document is
+        touched, including keys the running code does not model.
+        """
+        ...
 
     def close(self) -> None: ...
 
@@ -115,9 +121,14 @@ class MongoConfigSource:
         except PyMongoError as ex:
             raise ConfigError(f"cannot open a change stream on '{self.database_name}': {type(ex).__name__}: {ex}") from ex
 
-    def write_unit_delta(self, unit_name: str, delta: dict[str, Any]) -> None:
+    def write_unit_changes(self, unit_name: str, set_paths: dict[str, Any], unset_paths: list[str]) -> None:
+        update: dict[str, Any] = {"$setOnInsert": {"name": unit_name}}
+        if set_paths:
+            update["$set"] = set_paths
+        if unset_paths:
+            update["$unset"] = dict.fromkeys(unset_paths, "")
         try:
-            self._db()["units"].update_one({"name": unit_name}, {"$set": delta}, upsert=True)
+            self._db()["units"].update_one({"name": unit_name}, update, upsert=True)
         except PyMongoError as ex:
             raise ConfigError(
                 f"cannot save the configuration for unit '{unit_name}' to '{self.database_name}' "

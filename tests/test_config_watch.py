@@ -69,10 +69,10 @@ class FakeConfigSource:
             raise self.fail_with
         return _FakeStream(self)
 
-    def write_unit_delta(self, unit_name, delta):
+    def write_unit_changes(self, unit_name, set_paths, unset_paths):
         if self.fail_with:
             raise self.fail_with
-        self.written.append((unit_name, delta))
+        self.written.append((unit_name, set_paths, unset_paths))
 
     def close(self):
         pass
