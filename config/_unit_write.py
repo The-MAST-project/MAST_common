@@ -94,15 +94,12 @@ def apply_changes(stored: dict[str, Any], set_paths: dict[str, Any], unset_paths
     return document
 
 
-def validate_unit_document(common: dict[str, Any], unit_document: dict[str, Any], *, unit_name: str) -> None:
-    """Raise `ConfigError` unless `common` overlaid with `unit_document` is a valid `UnitConfig`.
+def effective_unit(common: dict[str, Any], unit_document: dict[str, Any], *, unit_name: str) -> Any:
+    """The `UnitConfig` that `common` overlaid with `unit_document` makes; `ValidationError` if there is none.
 
-    This is what `get_unit` will build from the stored documents, so a document that passes here is
-    one every reader can load. It is the check #175 needs at publish time and #219 at write time;
-    both call it, so the two cannot disagree about what valid means.
-
-    No DNS: a `power_switch.network.host` of "auto" is resolved by `get_unit` into a host name and an
-    address, and neither affects validity, so it is given a placeholder instead of a lookup.
+    What `get_unit` builds from the stored documents, minus its DNS: a `power_switch.network.host` of
+    "auto" is resolved there into a host name and an address, and neither affects validity or anything
+    this is compared for, so it is given a placeholder instead of a lookup.
     """
     from .unit import UnitConfig  # here, not at the top: .unit is imported by the package after this module
 
@@ -112,8 +109,18 @@ def validate_unit_document(common: dict[str, Any], unit_document: dict[str, Any]
     network = merged.get("power_switch", {}).get("network")
     if isinstance(network, dict) and network.get("host") == "auto":
         network["host"] = "placeholder-for-validation"
+    return UnitConfig(**merged)
+
+
+def validate_unit_document(common: dict[str, Any], unit_document: dict[str, Any], *, unit_name: str) -> None:
+    """Raise `ConfigError` unless `common` overlaid with `unit_document` is a valid `UnitConfig`.
+
+    This is what `get_unit` will build from the stored documents, so a document that passes here is
+    one every reader can load. It is the check #175 needs at publish time and #219 at write time;
+    both call it, so the two cannot disagree about what valid means.
+    """
     try:
-        UnitConfig(**merged)
+        effective_unit(common, unit_document, unit_name=unit_name)
     except ValidationError as ex:
         problems = [f"{'.'.join(str(part) for part in e['loc']) or '(document)'}: {e['msg']}" for e in ex.errors()]
         shown = "; ".join(problems[:10]) + (f"; ... and {len(problems) - 10} more" if len(problems) > 10 else "")
