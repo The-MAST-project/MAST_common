@@ -2,6 +2,32 @@
 
 ---
 
+## [2026-12-20] Maintenance is a flag on the unit, not a list on the site
+
+**Why:** `sites.<site>.units_in_maintenance` was a list edited by hand, with no write path that two
+operators could use at once (a read-modify-write loses one; `$addToSet` / `$pull` had to match
+every stored spelling of a unit, `1`, `"01"`, `"mast01"`: #149), and it recorded nothing about the unit
+it listed.
+
+**What:** `UnitConfig.in_maintenance: bool = False`, stored flat at the top of the unit's document, in
+`units.common` as the default. `Config.set_in_maintenance(unit, flag)` is its only writer: one
+`write_unit_changes` of that one field (`$set`, or `$unset` where the value is `common`'s own).
+`set_unit` never writes it (`_NEVER_CHANGED`): a whole-document save holds a copy that may be a
+minute stale, and must not win over an operator's toggle. `Site.units_in_maintenance` stays, as a
+derived read -- `Config.get_sites()` fills it from the units' flags, as it fills `sun_limits` -- so
+`parsers`, MAST_control and MAST_gui read it unchanged. A list still stored in the `sites` document is
+honoured as a union with a deprecation warning, so deploying this ahead of the migration releases
+nobody; `python -m common.config.migrate_maintenance` (dry run by default, backed up, idempotent) moves
+it onto the units and removes it.
+
+**Implications:** the flag is flat and top-level on purpose: a key inside a section would be replaced
+wholesale by a save from code older than the path-writing `set_unit`. Do not move it into a
+`maintenance: {...}` object until that code is gone. A who/when/why record belongs in an event log, not
+on the unit document. The GUI's configuration form cannot toggle it; the supervisor's verb and a GUI
+button call `set_in_maintenance` (an endpoint on MAST_control, not done here). Supersedes #149.
+
+---
+
 ## [2026-12-20] `set_unit` writes the paths that changed, not the unit's difference from `common`
 
 **Why:** the save stored the unit's difference from `units.common` as whole top-level sections, and
