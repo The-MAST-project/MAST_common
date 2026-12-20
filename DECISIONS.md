@@ -18,6 +18,13 @@ set_paths, unset_paths)`. Lists and `None` are values at their path; "no differe
 entry. `deep_dict_difference` and `deep_dict_is_empty` are removed. Passing the shared object `get_unit()`
 returned, edited in place, raises `ConfigError`: it is its own baseline, so the diff would be empty.
 
+**Validation (#219):** before writing, `set_unit` applies the changes to the unit's stored document
+(`apply_changes`), overlays it on `common`, and builds a `UnitConfig` from the result
+(`validate_unit_document`, in `config/_unit_write.py`). A document that would not load raises
+`ConfigError` naming the unit and the fields, and nothing is written. No model validates assignment, so
+a bad value in `unit_conf` otherwise survives `model_dump()`. #175's publish-time check should call the
+same function so the two cannot disagree. A save that changes nothing is not validated.
+
 **Implications:** a stored key this process does not model survives any save. A caller that edits
 `get_unit()`'s result and calls `set_unit` (MAST_unit's focuser and optical-center calibration phases did)
 must use `update_unit`. Documents already holding frozen defaults or `null`s (#143 D1) are not cleaned by

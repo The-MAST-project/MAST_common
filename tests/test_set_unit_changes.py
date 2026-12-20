@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from common.config import Config
-from common.config._unit_write import plan_unit_write
+from common.config._unit_write import apply_changes, plan_unit_write, validate_unit_document
 from common.config.local import ConfigError
 from common.deep import REMOVED, deep_dict_changes
 from tests.test_config_watch import FakeConfigSource, make_config
@@ -123,6 +123,8 @@ def cfg(monkeypatch):
     monkeypatch.setattr(cfg, "_verify_unit_site_membership", lambda *a, **k: True)
     monkeypatch.setattr(cfg, "site_name_from_unit_name", lambda *a, **k: "ns")
     monkeypatch.setattr(cfg, "_reload", lambda names: None)
+    # These tests stand in for the models; validation is exercised below and against the real ones.
+    monkeypatch.setattr(Config, "_validate_unit_document", staticmethod(lambda *a, **k: None))
     return cfg
 
 
@@ -206,3 +208,72 @@ def test_the_fake_source_is_the_one_the_config_uses(cfg):
 def test_an_added_dict_is_written_leaf_by_leaf():
     assert deep_dict_changes({}, {"a": {"b": 1, "c": {"d": 2}}}) == {"a.b": 1, "a.c.d": 2}
     assert deep_dict_changes({}, {"a": {}}) == {"a": {}}
+
+
+# --------------------------- apply_changes and validation ---------------------------
+
+
+def test_apply_changes_follows_mongodbs_rules_and_leaves_the_original_alone():
+    stored = {"name": "u", "a": {"x": 1, "y": 2}, "scalar": 5}
+    original = {"name": "u", "a": {"x": 1, "y": 2}, "scalar": 5}
+
+    result = apply_changes(stored, {"a.x": 9, "b.c.d": 1, "scalar.inner": 2}, ["a.y", "not.there", "a.also.not"])
+
+    assert result == {"name": "u", "a": {"x": 9}, "scalar": {"inner": 2}, "b": {"c": {"d": 1}}}
+    assert stored == original
+
+
+def test_validation_is_of_the_unit_over_common(monkeypatch):
+    from pydantic import BaseModel
+
+    class Model(BaseModel):
+        name: str
+        timeout: int
+        power_switch: dict
+
+    monkeypatch.setattr("common.config.unit.UnitConfig", Model)
+    common = {"name": "common", "timeout": 5, "power_switch": {"network": {"host": "auto"}}}
+
+    validate_unit_document(common, {"name": "mast01"}, unit_name="mast01")  # common alone is enough
+    validate_unit_document(common, {"timeout": 9}, unit_name="mast01")
+
+    with pytest.raises(ConfigError, match=r"unit 'mast01'.*nothing written.*timeout"):
+        validate_unit_document(common, {"timeout": "sixty"}, unit_name="mast01")
+
+
+def test_validation_does_no_dns_for_an_auto_power_switch(monkeypatch):
+    seen = {}
+
+    class Model:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setattr("common.config.unit.UnitConfig", Model)
+
+    validate_unit_document({"power_switch": {"network": {"host": "auto"}}}, {}, unit_name="mast01")
+
+    assert seen["power_switch"]["network"]["host"] != "auto"
+
+
+def test_set_unit_refuses_an_invalid_document_and_writes_nothing(cfg, monkeypatch):
+    stored = {"name": "mast01", "mount": {"speed": 5}}
+    monkeypatch.setattr(cfg, "get_unit", lambda *a, **k: model(stored))
+
+    def refuse(common, document, unit_name):
+        raise ConfigError(f"would not be valid: {document}")
+
+    monkeypatch.setattr(Config, "_validate_unit_document", staticmethod(refuse))
+
+    with pytest.raises(ConfigError, match=r"focuser.*90|90.*focuser"):
+        cfg.set_unit(unit_name="mast01", unit_conf=model({**stored, "focuser": {"known_as_good_position": 90}}))
+
+    assert cfg.source.written == []
+
+
+def test_a_save_that_changes_nothing_is_not_validated(cfg, monkeypatch):
+    """No write, no check: a unit already invalid for some other reason can still be asked to save nothing."""
+    stored = {"name": "mast01", "mount": {"speed": 5}}
+    monkeypatch.setattr(cfg, "get_unit", lambda *a, **k: model(stored))
+    monkeypatch.setattr(Config, "_validate_unit_document", staticmethod(lambda *a: pytest.fail("validated")))
+
+    cfg.set_unit(unit_name="mast01", unit_conf=model(dict(stored)))

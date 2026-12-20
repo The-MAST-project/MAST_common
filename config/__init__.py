@@ -24,7 +24,7 @@ from . import _cache
 from ._memo import by_generation, make_memo
 from ._snapshot import ConfigSnapshot
 from ._source import ConfigSource, MongoConfigSource
-from ._unit_write import plan_unit_write
+from ._unit_write import apply_changes, plan_unit_write, validate_unit_document
 from ._watcher import ConfigWatcher
 from .local import ConfigError, LocalConfig, load_local_config
 from .safety import SafetyConfig
@@ -845,6 +845,13 @@ class Config:
         if not set_paths and not unset_paths:
             return
 
+        # Validate the document as it will be stored, before anything is written: the unit's
+        # stored document with these changes applied, over `common`. A bad value in `unit_conf`
+        # (no model validates assignment) or a change that is valid alone and not in its place
+        # is refused here, not met by every reader after the reload (MAST_common#219, #175).
+        stored = next((doc for doc in self._section("units") if doc.get("name") == unit_name), {"name": unit_name})
+        self._validate_unit_document(common_conf_dict, apply_changes(stored, set_paths, unset_paths), unit_name)
+
         # Raises ConfigError rather than logging. This used to log and return, so the
         # call reported success to a caller whose write had been lost -- and all three
         # callers go on to log "saved ...". A lost focus position is worse than a
@@ -855,6 +862,11 @@ class Config:
         # immediately rather than waiting on the change stream -- and so it works with
         # the watcher off.
         self._reload(["units"])
+
+    @staticmethod
+    def _validate_unit_document(common: dict, unit_document: dict, unit_name: str) -> None:
+        """Seam for `set_unit`; tests that stand in for the models replace it."""
+        validate_unit_document(common, unit_document, unit_name=unit_name)
 
     def update_unit(
         self,

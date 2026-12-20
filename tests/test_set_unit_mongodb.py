@@ -160,3 +160,25 @@ def test_nothing_is_written_for_a_model_default_common_omits(cfg, db):
     after = stored(db)
     assert set(after) == before_keys
     assert after.get("phd2") == before_phd2, "a section the save did not touch is not rewritten"
+
+
+def test_an_invalid_value_is_refused_and_nothing_is_written(cfg, db):
+    """#219: no model validates assignment, so a bad value survives `model_dump()`; the write refuses it."""
+    from common.config.local import ConfigError
+
+    before = stored(db)
+
+    def bad(unit):
+        unit.focuser.known_as_good_position = "sixty"  # an int field
+
+    with pytest.raises(ConfigError, match=r"would not be valid.*known_as_good_position"):
+        cfg.update_unit(bad, unit_name=UNIT)
+
+    assert stored(db) == before
+    assert cfg.get_unit(unit_name=UNIT) is not None, "the unit still loads"
+
+
+def test_a_valid_save_is_not_refused_by_the_validation(cfg, db):
+    cfg.update_unit(lambda u: setattr(u.focuser, "known_as_good_position", 4242), unit_name=UNIT)
+
+    assert stored(db)["focuser"]["known_as_good_position"] == 4242

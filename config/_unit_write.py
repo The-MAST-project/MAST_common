@@ -13,9 +13,13 @@ a key the model does not carry is on neither side and is never mentioned.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
-from common.deep import ABSENT, REMOVED, deep_dict_changes, deep_dict_get
+from pydantic import ValidationError
+
+from common.config.local import ConfigError
+from common.deep import ABSENT, REMOVED, deep_dict_changes, deep_dict_get, deep_dict_update
 from common.mast_logging import get_logger
 
 logger = get_logger("mast.config.unit_write")
@@ -60,3 +64,54 @@ def plan_unit_write(
         else:
             set_paths[path] = new
     return set_paths, unset_paths
+
+
+def apply_changes(stored: dict[str, Any], set_paths: dict[str, Any], unset_paths: list[str]) -> dict[str, Any]:
+    """`stored` as it will be once `set_paths` and `unset_paths` are written: a copy, `stored` is untouched.
+
+    MongoDB's own rules: `$set` creates the dicts on the way to its path, replacing a scalar that
+    stands in the way; `$unset` of a path that is not there does nothing.
+    """
+    document = deepcopy(stored)
+    for path, value in set_paths.items():
+        *parents, leaf = path.split(".")
+        node = document
+        for key in parents:
+            if not isinstance(node.get(key), dict):
+                node[key] = {}
+            node = node[key]
+        node[leaf] = deepcopy(value)
+    for path in unset_paths:
+        *parents, leaf = path.split(".")
+        node = document
+        for key in parents:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node.pop(leaf, None)
+    return document
+
+
+def validate_unit_document(common: dict[str, Any], unit_document: dict[str, Any], *, unit_name: str) -> None:
+    """Raise `ConfigError` unless `common` overlaid with `unit_document` is a valid `UnitConfig`.
+
+    This is what `get_unit` will build from the stored documents, so a document that passes here is
+    one every reader can load. It is the check #175 needs at publish time and #219 at write time;
+    both call it, so the two cannot disagree about what valid means.
+
+    No DNS: a `power_switch.network.host` of "auto" is resolved by `get_unit` into a host name and an
+    address, and neither affects validity, so it is given a placeholder instead of a lookup.
+    """
+    from .unit import UnitConfig  # here, not at the top: .unit is imported by the package after this module
+
+    merged = deepcopy(common)
+    deep_dict_update(merged, unit_document)
+    merged["name"] = unit_name
+    network = merged.get("power_switch", {}).get("network")
+    if isinstance(network, dict) and network.get("host") == "auto":
+        network["host"] = "placeholder-for-validation"
+    try:
+        UnitConfig(**merged)
+    except ValidationError as ex:
+        problems = [f"{'.'.join(str(part) for part in e['loc']) or '(document)'}: {e['msg']}" for e in ex.errors()]
+        shown = "; ".join(problems[:10]) + (f"; ... and {len(problems) - 10} more" if len(problems) > 10 else "")
+        raise ConfigError(f"the configuration for unit '{unit_name}' would not be valid, nothing written: {shown}") from ex
