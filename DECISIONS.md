@@ -2,6 +2,38 @@
 
 ---
 
+## [2026-12-20] `set_unit` writes the paths that changed, not the unit's difference from `common`
+
+**Why:** the save stored the unit's difference from `units.common` as whole top-level sections, and
+`$set` on a section replaces the subdocument. Every save therefore deleted the stored keys the
+running `UnitConfig` does not model (#234: `phd2.exclude_region`, `mount.stam`, ...), froze model
+defaults `common` omits into the unit (#143 D1/W2), copied a stale `common` into the unit as an
+override (S3), skipped a delta of only falsy values (E1), and could not remove an override (W1).
+
+**What:** `set_unit(unit_conf, base=)` diffs `unit_conf.model_dump()` against `base.model_dump()` (default
+`get_unit()`; `update_unit` passes what it read), both through the same model, and writes only the
+differing paths: `$set` on a dotted path, `$unset` when the new value is `common`'s own (the unit follows
+`common` again) or the key is gone. `ConfigSource.write_unit_delta` is now `write_unit_changes(unit,
+set_paths, unset_paths)`. Lists and `None` are values at their path; "no difference" is the absence of an
+entry. `deep_dict_difference` and `deep_dict_is_empty` are removed. Passing the shared object `get_unit()`
+returned, edited in place, raises `ConfigError`: it is its own baseline, so the diff would be empty.
+
+**Validation (#219):** before writing, `set_unit` applies the changes to the unit's stored document
+(`apply_changes`), overlays it on `common`, and builds a `UnitConfig` from the result
+(`validate_unit_document`, in `config/_unit_write.py`). A document that would not load raises
+`ConfigError` naming the unit and the fields, and nothing is written. No model validates assignment, so
+a bad value in `unit_conf` otherwise survives `model_dump()`. #175's publish-time check should call the
+same function so the two cannot disagree. A save that changes nothing is not validated.
+
+**Implications:** a stored key this process does not model survives any save. A caller that edits
+`get_unit()`'s result and calls `set_unit` (MAST_unit's focuser and optical-center calibration phases did)
+must use `update_unit`. Documents already holding frozen defaults or `null`s (#143 D1) are not cleaned by
+this; that is a separate, backed-up `$unset` once every unit runs it. Not done: a compare-and-set on
+`common`'s version (#143 S4), and a patch-shaped control endpoint -- a stale whole-document PUT is still
+diffed against control's `get_unit()` of now.
+
+---
+
 ## [2026-11-17] A filing-area root that cannot be resolved is compared by its absolute path
 
 **Why:** on the supervisor's dev VM the share answered SMB but refused the machine's credentials. `os.path.realpath` on the share root then raised `OSError` (WinError 1326, which `ntpath`'s non-strict mode does not tolerate), `Filer.start_product_relocation_sweep` let it escape the unit app's lifespan, and uvicorn exited: the app could not start at all, where the Filer is meant to fall back to the local disk.

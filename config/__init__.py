@@ -16,7 +16,7 @@ from cachetools import TTLCache, cached
 from pydantic import BaseModel
 from pymongo import MongoClient
 
-from common.deep import deep_dict_difference, deep_dict_is_empty, deep_dict_update
+from common.deep import deep_dict_update
 from common.introspection import function_name
 from common.mast_logging import get_logger
 
@@ -24,6 +24,7 @@ from . import _cache
 from ._memo import by_generation, make_memo
 from ._snapshot import ConfigSnapshot
 from ._source import ConfigSource, MongoConfigSource
+from ._unit_write import apply_changes, plan_unit_write, validate_unit_document
 from ._watcher import ConfigWatcher
 from .local import ConfigError, LocalConfig, load_local_config
 from .safety import SafetyConfig
@@ -785,7 +786,19 @@ class Config:
         site_name: str | None = None,
         unit_name: str | None = None,
         unit_conf: UnitConfig | None = None,
+        *,
+        base: UnitConfig | None = None,
     ):
+        """Store `unit_conf`, writing only the places where it differs from `base`.
+
+        `base` is the configuration the caller started from -- what `get_unit()` returned
+        before it edited. Default: `get_unit()` now, which is right when the caller read it a
+        moment ago and wrong for one that read it long ago; a caller that kept its copy should
+        say so. It is never modified.
+
+        A stored key this process's `UnitConfig` does not model is left alone, and a field
+        `unit_conf` leaves as `base` had it is not written at all (MAST_common#143, #234).
+        """
         if unit_conf is None:
             raise ValueError(f"{function_name()}: unit_conf cannot be None")
         if self.degraded:
@@ -808,39 +821,52 @@ class Config:
         if not self._verify_unit_site_membership(site_name, unit_name):
             raise ValueError(f"{function_name()}: cannot set unit config, invalid site/unit membership")
 
-        # Find the 'common' unit config for diffing. `next(..., None)` covers a 'units'
-        # collection without a 'common' entry.
         common_conf_dict = next((unit for unit in self._section("units") if unit.get("name") == "common"), None)
         if common_conf_dict is None:
             logger.error(f"{function_name()}: 'common' unit configuration not found")
             raise ValueError(f"{function_name()}: 'common' unit configuration not found")
 
-        # Only store the delta from 'common'
-        delta = deep_dict_difference(common_conf_dict, unit_dict) or {}
-        if "power_switch" in delta and "network" in delta["power_switch"]:
-            saved_power_switch_network = delta["power_switch"]["network"]
-            del delta["power_switch"]["network"]
-        else:
-            saved_power_switch_network = None
-        if "name" in delta:
-            del delta["name"]
+        # What the caller started from. Both readings go through the same model, so a field the
+        # model defaults is on both sides and never differs; a stored key the model does not
+        # carry is on neither and is never touched.
+        if base is None:
+            base = self.get_unit(site_name=site_name, unit_name=unit_name)
+        if base is unit_conf:
+            # `get_unit()` hands out one shared object per generation. Edited in place and passed
+            # back, it is its own baseline: the diff is empty and the save would vanish silently.
+            raise ConfigError(
+                f"{function_name()}: unit '{unit_name}': `unit_conf` is the shared configuration object itself, "
+                "so there is nothing to compare it with. Edit a copy -- `Config().update_unit()` does."
+            )
+        # A unit with no document of its own: everything it differs from `common` in is new.
+        before = base.model_dump() if base is not None else deepcopy(common_conf_dict)
 
-        if not deep_dict_is_empty(delta):
-            delta["name"] = unit_name
-            if saved_power_switch_network is not None:
-                delta.setdefault("power_switch", {})["network"] = saved_power_switch_network
+        set_paths, unset_paths = plan_unit_write(before, unit_dict, common_conf_dict, unit_name=unit_name)
+        if not set_paths and not unset_paths:
+            return
 
-            # Raises ConfigError rather than logging. This used to log and return, so the
-            # call reported success to a caller whose write had been lost -- and all three
-            # callers go on to log "saved ...". A lost focus position is worse than a
-            # surprised caller, and every caller already handles exceptions.
-            self.source.write_unit_delta(unit_name, delta)
+        # Validate the document as it will be stored, before anything is written: the unit's
+        # stored document with these changes applied, over `common`. A bad value in `unit_conf`
+        # (no model validates assignment) or a change that is valid alone and not in its place
+        # is refused here, not met by every reader after the reload (MAST_common#219, #175).
+        stored = next((doc for doc in self._section("units") if doc.get("name") == unit_name), {"name": unit_name})
+        self._validate_unit_document(common_conf_dict, apply_changes(stored, set_paths, unset_paths), unit_name)
 
-            # Re-read 'units' before returning, so the writing process sees its own write
-            # immediately rather than waiting on the change stream -- and so it works with
-            # the watcher off. The old code called clear_mongo_ttl_cache() here, which
-            # cleared a cache nothing read again.
-            self._reload(["units"])
+        # Raises ConfigError rather than logging. This used to log and return, so the
+        # call reported success to a caller whose write had been lost -- and all three
+        # callers go on to log "saved ...". A lost focus position is worse than a
+        # surprised caller, and every caller already handles exceptions.
+        self.source.write_unit_changes(unit_name, set_paths, unset_paths)
+
+        # Re-read 'units' before returning, so the writing process sees its own write
+        # immediately rather than waiting on the change stream -- and so it works with
+        # the watcher off.
+        self._reload(["units"])
+
+    @staticmethod
+    def _validate_unit_document(common: dict, unit_document: dict, unit_name: str) -> None:
+        """Seam for `set_unit`; tests that stand in for the models replace it."""
+        validate_unit_document(common, unit_document, unit_name=unit_name)
 
     def update_unit(
         self,
@@ -870,7 +896,7 @@ class Config:
 
         draft = current.model_copy(deep=True)
         mutate(draft)
-        self.set_unit(site_name=site_name, unit_name=unit_name, unit_conf=draft)
+        self.set_unit(site_name=site_name, unit_name=unit_name, unit_conf=draft, base=current)
         return draft
 
     @by_generation("sites", "safety")
