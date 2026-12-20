@@ -72,6 +72,9 @@ class Site(BaseModel):
     project: str
     deployed_units: list[str] = []
     planned_units: list[str] = []
+    #: Derived. `Config.get_sites()` fills it from the units' own `in_maintenance` flag. A list still
+    #: stored in the `sites` document (the old home of this) is read as well, as a union, until the
+    #: migration (`config.migrate_maintenance`) has removed it; a warning says so.
     units_in_maintenance: list[str] = []
     controller_host: str
     spec_host: str

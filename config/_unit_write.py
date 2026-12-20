@@ -25,7 +25,10 @@ from common.mast_logging import get_logger
 logger = get_logger("mast.config.unit_write")
 
 # `name` identifies the document; it is written on insert only, never as a change.
-_NEVER_CHANGED = frozenset({"name"})
+# `in_maintenance` has one writer, `Config.set_in_maintenance`: a whole-document save (the GUI's form,
+# or an `update_unit` that read the flag a minute ago) holds a possibly stale copy of it, and must not
+# win over an operator's toggle.
+_NEVER_CHANGED = frozenset({"name", "in_maintenance"})
 
 
 def plan_unit_write(

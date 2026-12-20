@@ -102,6 +102,13 @@ class UnitConfig(BaseModel):
     # separate powerdown. No UI metadata yet -- no config field has a boolean widget.
     # Design: opmode-design section 4a.
     power_down_on_shutdown: bool = False
+    # A unit taken out of service: refused plans and startups, skipped when a unit specifier is
+    # expanded (`Site.units_in_maintenance` is derived from this field). Replaces the site's
+    # `units_in_maintenance` list. Written ONLY by `Config.set_in_maintenance()`, never by
+    # `set_unit`, so a stale whole-document save cannot flip it back. Stored flat and top-level on
+    # purpose: code from before the path-writing `set_unit` replaced whole sections on save,
+    # and a key in no section is outside what it overwrites.
+    in_maintenance: bool = False
     # Minutes of continuous idleness (STARTED_UP, nothing busy) after which the unit shuts itself
     # down. 0 disables, and is the default; otherwise at least 5, so a mistyped value cannot
     # shut a unit down a minute after its last command. Read live. Design: mast-claude-config

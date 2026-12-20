@@ -899,7 +899,7 @@ class Config:
         self.set_unit(site_name=site_name, unit_name=unit_name, unit_conf=draft, base=current)
         return draft
 
-    @by_generation("sites", "safety")
+    @by_generation("sites", "safety", "units")
     def get_sites(self, *, _snapshot: ConfigSnapshot | None = None) -> list[Site]:
         """
         Get all sites from MongoDB configuration
@@ -914,8 +914,62 @@ class Config:
         for doc in self._section("sites", snapshot):
             site = Site(**doc)
             site.location.sun_limits = self._sun_limits(site.name, snapshot)
+            site.units_in_maintenance = self._units_in_maintenance(site, snapshot)
             sites.append(site)
         return sites
+
+    def _units_in_maintenance(self, site: Site, snapshot: ConfigSnapshot) -> list[str]:
+        """The site's units whose own `in_maintenance` is true (`common`'s value where a unit has none).
+
+        Plus whatever the `sites` document still lists: until the migration has removed that list a
+        unit in it stays in maintenance, so deploying this ahead of the migration releases nobody.
+        """
+        units = snapshot.collections.get("units") or []
+        common = next((u for u in units if u.get("name") == "common"), {})
+        by_name = {u.get("name"): u for u in units}
+        flagged = [
+            name
+            for name in site.unit_ids
+            if (by_name.get(name, {}).get("in_maintenance", common.get("in_maintenance", False))) is True
+        ]
+        legacy = [name for name in site.units_in_maintenance if name not in flagged]
+        if legacy:
+            logger.warning(
+                f"site '{site.name}': units_in_maintenance in the sites document is deprecated; still honoured "
+                f"for {legacy}. Run `python -m common.config.migrate_maintenance` to move it to the units."
+            )
+        return sorted({*flagged, *site.units_in_maintenance})
+
+    def units_in_maintenance(self, site_name: str | None = None) -> list[str]:
+        """The units of `site_name` (default: this machine's site) that are in maintenance."""
+        site_name = site_name or self.local.site
+        site = next((s for s in self.get_sites() if s.name == site_name), None)
+        if site is None:
+            raise ConfigError(f"no site named '{site_name}'")
+        return list(site.units_in_maintenance)
+
+    def set_in_maintenance(self, unit_name: str, in_maintenance: bool) -> None:
+        """Put a unit in or out of maintenance: one targeted write of that one field, nothing else.
+
+        The flag's only writer. It is not part of `set_unit`'s diff, and this never builds a whole
+        `UnitConfig`, so there is no copy of the document that can be stale.
+        """
+        if self.degraded:
+            raise ConfigError(
+                "the configuration is degraded (the database is unreachable); "
+                f"refusing to change maintenance for unit '{unit_name}'. {self.degraded_reason}"
+            )
+        unit_name = unit_name.lower()
+        site_name = self.site_name_from_unit_name(unit_name)
+        if site_name is None:
+            raise ConfigError(f"unit '{unit_name}' is in no site; cannot change its maintenance")
+        common = next((u for u in self._section("units") if u.get("name") == "common"), {})
+        if in_maintenance == bool(common.get("in_maintenance", False)):
+            # The unit follows common again, as `set_unit` does for any field set back to common's value.
+            self.source.write_unit_changes(unit_name, {}, ["in_maintenance"])
+        else:
+            self.source.write_unit_changes(unit_name, {"in_maintenance": in_maintenance}, [])
+        self._reload(["units"])
 
     def _sun_limits(self, site_name: str, snapshot: ConfigSnapshot) -> SunLimits | None:
         # Not through `get_safety`: an invalid safety document must not take every site down with
