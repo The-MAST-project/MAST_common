@@ -141,7 +141,7 @@ class AcquisitionState(StrEnum):
     GUIDING = "guiding"  # guiding, locked on a star (PHD2 state exactly "Guiding")
     ENDED = "ended"  # guiding stopped, after it had locked
     FAILED = "failed"
-    ABORTED = "aborted"  # cancelled: `Acquiring` cleared, or `unit/abort`
+    ABORTED = "aborted"  # stopped: `stop_acquisition_and_guiding` or `unit/abort`
 
 
 class LatestAcquisitionPhase(BaseModel):
