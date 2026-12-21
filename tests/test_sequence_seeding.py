@@ -106,7 +106,7 @@ class TestSeeding:
         assert PathMaker.make_seq(roots["ram"] + rel) == "0005"
 
     def test_a_current_counter_is_a_file_read(self, roots, night, monkeypatch):
-        rel = f"{night}/FluxMetering"
+        rel = f"{night}/Autofocus"
         PathMaker.make_seq(roots["ram"] + rel)
         monkeypatch.setattr(paths_module, "_highest_sequence_elsewhere", lambda folder: pytest.fail("listed the roots"))
 
