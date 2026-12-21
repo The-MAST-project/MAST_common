@@ -115,3 +115,10 @@ def test_the_spec_status_carries_the_activities_the_spec_reports():
     status = SpecStatus(activities=3, activities_verbal=["Checking", "Positioning"])
     assert status.activities == 3
     assert status.activities_verbal == ["Checking", "Positioning"]
+
+
+def test_a_lit_calibration_lamp_has_an_activity_to_announce():
+    from common.activities import CalibrationLampActivities
+
+    assert CalibrationLampActivities.On
+    assert CalibrationLampActivities.On.name == "On"

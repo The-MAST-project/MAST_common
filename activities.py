@@ -504,6 +504,7 @@ class GreatEyesActivities(IntFlag):
 
 class CalibrationLampActivities(IntFlag):
     Idle = 0
+    On = auto()  # the lamp is lit; set and ended by CalibrationLamp.on_or_off
 
 
 if __name__ == "__main__":
