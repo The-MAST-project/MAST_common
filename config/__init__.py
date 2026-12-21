@@ -13,10 +13,10 @@ from typing import Any, ClassVar
 import pymongo
 import pymongo.database
 from cachetools import TTLCache, cached
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from pymongo import MongoClient
 
-from common.deep import deep_dict_update
+from common.deep import ABSENT, deep_dict_changes, deep_dict_get, deep_dict_update
 from common.introspection import function_name
 from common.mast_logging import get_logger
 
@@ -898,6 +898,59 @@ class Config:
         mutate(draft)
         self.set_unit(site_name=site_name, unit_name=unit_name, unit_conf=draft, base=current)
         return draft
+
+    def patch_unit(
+        self,
+        patch: dict[str, Any],
+        *,
+        site_name: str | None = None,
+        unit_name: str | None = None,
+    ) -> UnitConfig:
+        """Change the named fields of a unit, whatever the caller last saw of the rest.
+
+        `patch` is a nested dict of the fields to set, as `UnitConfig.model_dump()` would spell
+        them: `{"focuser": {"known_as_good_position": 90}}`. It is applied to the unit as it is
+        *now*, so a field the caller does not name is never written, however stale the caller's
+        own copy of it is -- the failure `set_unit` cannot prevent when it is handed a whole
+        configuration from a client (MAST_common#143, S3 for an HTTP caller).
+
+        - A dict merges into the stored dict; anything else (a scalar, a list, `None`) replaces it.
+        - Setting a field to `common`'s value removes the unit's override, as in `set_unit`.
+        - `name` and `in_maintenance` cannot be patched (`set_in_maintenance` owns the flag).
+        - Nothing is written unless the result is a valid `UnitConfig` and every named field
+          exists in it: a misspelt key is an error, not a silent no-op.
+
+        Raises `ConfigError` for any of those, and `ValueError` for a bad site/unit pair.
+        Returns the new configuration.
+        """
+        if not isinstance(patch, dict):
+            raise ConfigError(f"{function_name()}: the patch must be a JSON object, not {type(patch).__name__}")
+        forbidden = sorted(set(patch) & {"name", "in_maintenance"})
+        if forbidden:
+            raise ConfigError(f"{function_name()}: {', '.join(forbidden)} cannot be patched")
+
+        current = self.get_unit(site_name=site_name, unit_name=unit_name)
+        if current is None:
+            raise ConfigError(
+                f"no configuration for unit '{unit_name or socket.gethostname().split('.')[0]}'; nothing to patch."
+            )
+
+        merged = current.model_dump()
+        deep_dict_update(merged, deepcopy(patch))
+        try:
+            patched = UnitConfig(**merged)
+        except ValidationError as ex:
+            first = ex.errors()[0]
+            where = ".".join(str(part) for part in first["loc"])
+            raise ConfigError(f"{function_name()}: the patch is not valid: {where}: {first['msg']}") from ex
+
+        kept = patched.model_dump()
+        for path in deep_dict_changes({}, patch):
+            if deep_dict_get(kept, path) is ABSENT:
+                raise ConfigError(f"{function_name()}: '{path}' is not a field of a unit configuration")
+
+        self.set_unit(site_name=site_name, unit_name=unit_name, unit_conf=patched, base=current)
+        return patched
 
     @by_generation("sites", "safety", "units")
     def get_sites(self, *, _snapshot: ConfigSnapshot | None = None) -> list[Site]:
