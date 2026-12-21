@@ -14,6 +14,7 @@ import pytest
 
 from common.activities import Activities
 from common.models.statuses import (
+    CalibrationLampStatus,
     DeepspecStatus,
     GreateyesStatus,
     HighspecStatus,
@@ -53,6 +54,7 @@ def spec_status() -> SpecStatus:
         deepspec=DeepspecStatus(cameras={"blue": GreateyesStatus(), "red": GreateyesStatus()}),
         highspec=HighspecStatus(camera_status=NewtonStatus()),
         wheels={"ThAr": WheelStatus(), "qTh": WheelStatus()},
+        lamps={"ThAr": CalibrationLampStatus(), "qTh": CalibrationLampStatus()},
     )
 
 
@@ -90,13 +92,22 @@ def test_the_spectrographs_own_components_are_unchanged(spec_status, flags):
     _walk(spec_status, path)
 
 
-@pytest.mark.parametrize("flags", ["GreatEyesActivities", "WheelActivities"])
+@pytest.mark.parametrize("lamp", ["ThAr", "qTh"])
+def test_a_lamp_is_found_by_its_name(spec_status, lamp):
+    path = _make("CalibrationLampActivities", name=lamp).activities_type_to_notification_path
+    assert path == ["lamps", lamp, "activities_verbal"]
+    _walk(spec_status, path)
+
+
+@pytest.mark.parametrize("flags", ["GreatEyesActivities", "WheelActivities", "CalibrationLampActivities"])
 def test_a_keyed_component_without_its_key_has_no_place(flags):
     assert _make(flags).activities_type_to_notification_path == ["unknown-component", "activities"]
 
 
-def test_a_component_without_a_place_in_the_status_says_so():
-    assert _make("CalibrationLampActivities").activities_type_to_notification_path == ["unknown-component", "activities"]
+def test_a_lamp_status_carries_its_activities_and_power():
+    status = CalibrationLampStatus(powered=True, detected=True, operational=True, activities=1, activities_verbal=["On"])
+    assert (status.powered, status.detected, status.operational) == (True, True, True)
+    assert (status.activities, status.activities_verbal) == (1, ["On"])
 
 
 def test_the_spec_status_carries_the_activities_the_spec_reports():

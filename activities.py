@@ -145,9 +145,13 @@ class Activities:
                 wheel = getattr(self, "name", None)
                 if wheel:
                     return ["wheels", str(wheel), "activities_verbal"]
+            case "CalibrationLampActivities":
+                # SpecStatus.lamps: dict[WheelNames, CalibrationLampStatus]
+                lamp = getattr(self, "name", None)
+                if lamp:
+                    return ["lamps", str(lamp), "activities_verbal"]
 
-        # No place in the status for these (e.g. CalibrationLampActivities: a lamp's status is a
-        # BaseStatus, which has no activities), so nothing can apply the notification to the cache.
+        # No place in the status for these, so nothing can apply the notification to the cache.
         return ["unknown-component", "activities"]
 
     def start_activity(

@@ -1012,7 +1012,11 @@ class HighspecStatus(ComponentStatus):
     camera_status: NewtonStatus | QHY600Status | None = None
 
 
-CalibrationLampStatus = BaseStatus
+class CalibrationLampStatus(PowerStatus, BaseStatus):
+    """A calibration lamp: `detected` when its power switch is and has the lamp's outlet; `operational` when detected."""
+
+    activities: int | None = None
+    activities_verbal: ActivitiesVerbal = None
 
 
 class WheelStatus(PowerStatus, ComponentStatus):
