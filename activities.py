@@ -104,14 +104,17 @@ class Activities:
     @property
     def activities_type_to_notification_path(self) -> list[str]:
         """
-        Converts an activity type to a notification path
-        :param activity_type:
-        :return:
+        The path of this component's `activities_verbal` inside the status of the machine it runs on.
+
+        A notification's cache path is `[site, ("unit",) hostname, *path]`, and the GUI walks `path`
+        from the sender's own status (`UnitStatus`, `SpecStatus`) one attribute -- or, in a `dict`,
+        one key -- at a time. So `path` is a real path into the status model, with no component name
+        of its own at the top for the machine itself (`UnitActivities`, `SpecActivities`).
+        A component that lives in a `dict` (`deepspec.cameras`, `wheels`) is found by its key.
         """
 
-        component = None
         match type(self.activities).__name__:
-            case "UnitActivities":
+            case "UnitActivities" | "SpecActivities":
                 return ["activities_verbal"]
             case "FocuserActivities":
                 return ["focuser", "activities_verbal"]
@@ -130,14 +133,26 @@ class Activities:
             case "PHD2Activities":
                 return ["imager", "activities_verbal"]
             case "GreatEyesActivities":
-                return ["deepspec", "greateyes", "activities_verbal"]
-            case "SpecActivities":
-                return ["spec", "activities_verbal"]
-            case _:
-                component = "unknown-component"
-                # logger.error(f"{function_name()}: Unknown activities type '{type(self.activities).__name__}'")
+                # DeepspecStatus.cameras: dict[band, GreateyesStatus]
+                band = getattr(self, "band", None)
+                if band:
+                    return ["deepspec", "cameras", str(band), "activities_verbal"]
+            case "QHYActivities" | "NewtonActivities":
+                # HighspecStatus.camera_status: NewtonStatus | QHY600Status
+                return ["highspec", "camera_status", "activities_verbal"]
+            case "WheelActivities":
+                # SpecStatus.wheels: dict[WheelNames, WheelStatus]
+                wheel = getattr(self, "name", None)
+                if wheel:
+                    return ["wheels", str(wheel), "activities_verbal"]
+            case "CalibrationLampActivities":
+                # SpecStatus.lamps: dict[WheelNames, CalibrationLampStatus]
+                lamp = getattr(self, "name", None)
+                if lamp:
+                    return ["lamps", str(lamp), "activities_verbal"]
 
-        return [component] + ["activities"] if component else ["activities"]
+        # No place in the status for these, so nothing can apply the notification to the cache.
+        return ["unknown-component", "activities"]
 
     def start_activity(
         self,
@@ -489,6 +504,7 @@ class GreatEyesActivities(IntFlag):
 
 class CalibrationLampActivities(IntFlag):
     Idle = 0
+    On = auto()  # the lamp is lit; set and ended by CalibrationLamp.on_or_off
 
 
 if __name__ == "__main__":

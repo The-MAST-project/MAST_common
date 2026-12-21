@@ -1012,7 +1012,11 @@ class HighspecStatus(ComponentStatus):
     camera_status: NewtonStatus | QHY600Status | None = None
 
 
-CalibrationLampStatus = BaseStatus
+class CalibrationLampStatus(PowerStatus, BaseStatus):
+    """A calibration lamp: `detected` when its power switch is and has the lamp's outlet; `operational` when detected."""
+
+    activities: int | None = None
+    activities_verbal: ActivitiesVerbal = None
 
 
 class WheelStatus(PowerStatus, ComponentStatus):
@@ -1040,6 +1044,9 @@ class SpecStageStatus(ComponentStatus):
 
 
 class SpecStatus(PowerStatus, BaseStatus):
+    # `SpecActivities`, as the units' `UnitStatus` carries `UnitActivities`.
+    activities: int | None = None
+    activities_verbal: ActivitiesVerbal = None
     # The plan the spectrograph is working for (`SpecActivities.ExecutingPlan`); None when none.
     plan_id: str | None = None
     latest: LatestSpecRecords | None = None
