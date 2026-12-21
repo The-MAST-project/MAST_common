@@ -1040,6 +1040,9 @@ class SpecStageStatus(ComponentStatus):
 
 
 class SpecStatus(PowerStatus, BaseStatus):
+    # `SpecActivities`, as the units' `UnitStatus` carries `UnitActivities`.
+    activities: int | None = None
+    activities_verbal: ActivitiesVerbal = None
     # The plan the spectrograph is working for (`SpecActivities.ExecutingPlan`); None when none.
     plan_id: str | None = None
     latest: LatestSpecRecords | None = None
