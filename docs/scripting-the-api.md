@@ -388,16 +388,44 @@ saved. On PHD2, not guiding, `[date_obs, date_obs + exposure_seconds]` is the fr
 window in the unit's clock. Passing `ra_j2000_hours` and `dec_j2000_degs` to `expose` makes it
 slew first; supply both or neither.
 
-**Acquire a spectrum.** `spec_name` is one of `Deepspec` or `Highspec`:
+**Take a spectrum.** Set the light path, wait for the stages to arrive, then expose. The
+`move_*_to_preset` calls return as soon as the move starts, so poll `stages/status` until
+`at_preset` names the preset:
 
 ```python
+def move_stage(spec: MastService, stage: str, preset: str, timeout_seconds: float = 180) -> None:
+    spec.put(f"stages/move_{stage}_to_preset", preset_name=preset)
+    deadline = time.monotonic() + timeout_seconds
+    while spec.get("stages/status", stage_name=stage)["at_preset"] != preset:
+        if time.monotonic() > deadline:
+            raise MastApiError(f"{spec.name}: the {stage} stage did not reach '{preset}'")
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
 spec = MastService.spec()
 
-spec.put("acquire", spec_name="Highspec", exposure_duration=10, lamp_on=False, number_of_exposures=1)
+move_stage(spec, "fiber", "highspec")
+move_stage(spec, "disperser", "Mg")
+move_stage(spec, "focusing", "Mg")
+
+spec.put("highspec/expose_single_image", exposure_duration=10, frame_mode="light")
+while "Acquiring" in (spec.get("highspec/status")["camera_status"]["activities_verbal"] or []):
+    time.sleep(POLL_INTERVAL_SECONDS)
 ```
 
-Spec activities appear in its own `status` under `activities_verbal`, so a wait there follows
-the same shape with `component=None`.
+`expose_single_image` takes one frame per call, and `Acquiring` clears once it is read out and
+saved, so wait for that before asking for the next.
+
+DeepSpec has no grating or focus to set, and exposes all its bands together:
+
+```python
+move_stage(spec, "fiber", "deepspec")
+spec.put("deepspec/expose", seconds=60, number_of_exposures=1)
+```
+
+Each band reports its own `Acquiring`, under `cameras` in `deepspec/status`.
+
+Neither call switches a calibration lamp.
 
 Both examples take `MastService.unit(...)` / `MastService.spec()`, which go straight at the
 machine. Off-segment they become `tunneled_unit("mast01")` and `tunneled_spec()`, used as a
