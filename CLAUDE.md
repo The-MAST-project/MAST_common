@@ -90,6 +90,20 @@ DNS `domain` likewise has a single source (`local.domain`).
 Key `Config` methods: `get_unit()`, `get_sites()`, `get_service()`, `get_specs()`,
 `local_site`.
 
+**The specs configuration is overlaid like `units.common`, and nothing writes it.** `get_specs()`
+builds each greateyes camera band (`G`, `I`, `U`, `R`) by copying `deepspec.common` and overlaying
+the band's own dict with `deep_dict_update`; `SpecsConfig` then checks the pieces (`common` must not
+carry `network`, `power` or `device`; each band must). No writer exists in any repo, and none is
+planned (2026-12-20), so the write-side defects of the old `set_unit` (#143, #234: whole-section
+`$set` deleting unmodeled keys, frozen defaults, a stale `common` copied in) cannot occur there. A
+band holding `null` where `deepspec.common` has a dict would still block that whole section on read.
+If a writer is ever added, do not copy the old `set_unit` shape: reuse `deep_dict_changes` /
+`apply_changes` (`common/deep.py`, `config/_unit_write.py`) and the path diff of `plan_unit_write`
+(#253), generalized to take the common subtree and a path prefix -- "equals common" is relative to
+`deepspec.common` at the same subpath -- and add a `validate_specs_document` beside
+`validate_unit_document`. Common and bands are one `specs` document, so one `update_one` is atomic
+across both.
+
 ### Operating mode (`common/opmode.py`)
 
 `resolve_opmode()` is the one place a machine's `opmode` is decided: `MAST_OPMODE`, then
