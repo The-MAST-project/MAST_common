@@ -1013,10 +1013,16 @@ class HighspecStatus(ComponentStatus):
 
 
 class CalibrationLampStatus(PowerStatus, BaseStatus):
-    """A calibration lamp: `detected` when its power switch is and has the lamp's outlet; `operational` when detected."""
+    """A calibration lamp: `detected` when its power switch is and has the lamp's outlet; `operational` when detected.
+
+    `switched_on_at` and `switched_off_at` (UTC) are when the spectrograph's service last saw the lamp go on and off. Each is
+    null until the running service has seen one, and a lamp switched at its outlet, past the service, is not seen.
+    """
 
     activities: int | None = None
     activities_verbal: ActivitiesVerbal = None
+    switched_on_at: datetime.datetime | None = None
+    switched_off_at: datetime.datetime | None = None
 
 
 class WheelStatus(PowerStatus, ComponentStatus):

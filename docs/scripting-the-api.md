@@ -425,7 +425,18 @@ spec.put("deepspec/expose", seconds=60, number_of_exposures=1)
 
 Each band reports its own `Acquiring`, under `cameras` in `deepspec/status`.
 
-Neither call switches a calibration lamp.
+Neither call switches a calibration lamp. `lamps/on_or_off` does, for `ThAr` or `qTh`, and a lit
+lamp stays lit until you put it out:
+
+```python
+spec.put("lamps/on_or_off", lamp_name="ThAr", onoff=True)
+try:
+    ...  # take the frames
+finally:
+    spec.put("lamps/on_or_off", lamp_name="ThAr", onoff=False)
+```
+
+Each lamp's `powered`, `switched_on_at` and `switched_off_at` (UTC) are under `lamps` in `status`.
 
 Both examples take `MastService.unit(...)` / `MastService.spec()`, which go straight at the
 machine. Off-segment they become `tunneled_unit("mast01")` and `tunneled_spec()`, used as a
